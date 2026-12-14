@@ -5,6 +5,8 @@ mod i18n;
 pub use i18n::{LanguagePreference, Locale, ThemePreference, t};
 
 pub const APP_NAME: &str = "SciData Studio";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_LICENSE: &str = "Apache-2.0";
 
 pub fn app_tagline(locale: Locale) -> String {
     t("app.tagline", locale)

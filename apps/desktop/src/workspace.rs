@@ -4,7 +4,7 @@ use std::sync::Arc;
 use app_core::AppSession;
 use data_core::{DatasetId, DimSel};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Theme, ThemeMode,
+    ActiveTheme, IconName, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
     label::Label,
 };
@@ -17,14 +17,24 @@ use plot_line::LinePlot;
 use render_api::PlotRenderer;
 use smallvec::smallvec;
 use ui_shell::{
-    APP_NAME, LanguagePreference, Locale, ThemePreference, app_tagline, resolve_locale, t,
+    APP_LICENSE, APP_NAME, APP_VERSION, LanguagePreference, Locale, ThemePreference, app_tagline,
+    resolve_locale, t,
 };
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum MainTab {
+    #[default]
+    Data,
+    Plot,
+}
 
 pub struct StudioApp {
     session: AppSession,
     selected_dataset: Option<DatasetId>,
     selected_variable: Option<String>,
+    main_tab: MainTab,
+    settings_open: bool,
     plot_image: Option<Arc<RenderImage>>,
     plot_size: (u32, u32),
     probe_text: SharedString,
@@ -43,19 +53,13 @@ impl StudioApp {
 
         let mut session = AppSession::new();
         session.set_status(t("status.ready", locale));
-        if let Err(err) = session.open_demo() {
-            tracing::error!("demo open failed: {err:#}");
-        }
-
-        let selected_dataset = session.datasets().first().map(|d| d.id);
-        let selected_variable = selected_dataset
-            .and_then(|id| session.dataset(id))
-            .and_then(|d| d.variable("T2").map(|v| v.name.clone()));
 
         let mut app = Self {
             session,
-            selected_dataset,
-            selected_variable,
+            selected_dataset: None,
+            selected_variable: None,
+            main_tab: MainTab::Data,
+            settings_open: false,
             plot_image: None,
             plot_size: (960, 640),
             probe_text: t("plot.probe_hint", locale).into(),
@@ -66,19 +70,14 @@ impl StudioApp {
             _appearance_sub: None,
         };
 
-        Theme::sync_system_appearance(Some(window), cx);
-
-        if let (Some(ds), Some(var)) = (app.selected_dataset, app.selected_variable.clone()) {
-            let _ = app
-                .session
-                .create_plot_for_variable(ds, &var, PlotKind::Heatmap);
-            app.rebuild_plot(cx);
-        }
+        app.apply_theme(Some(window), cx);
 
         let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
             if this.theme_pref == ThemePreference::System {
                 Theme::sync_system_appearance(Some(window), cx);
-                this.rebuild_plot(cx);
+                if this.session.active_plot().is_some() {
+                    this.rebuild_plot(cx);
+                }
             }
         });
         app._appearance_sub = Some(appearance_sub);
@@ -86,26 +85,27 @@ impl StudioApp {
         app
     }
 
-    fn locale(&self) -> Locale {
-        self.locale
-    }
-
-    fn cycle_language(&mut self, cx: &mut Context<Self>) {
-        self.language_pref = self.language_pref.cycle();
-        self.locale = resolve_locale(self.language_pref);
+    fn set_language(&mut self, pref: LanguagePreference, cx: &mut Context<Self>) {
+        self.language_pref = pref;
+        self.locale = resolve_locale(pref);
         if self.probe_text.is_empty()
             || self.probe_text == t("plot.probe_hint", Locale::En)
             || self.probe_text == t("plot.probe_hint", Locale::Zh)
         {
             self.probe_text = t("plot.probe_hint", self.locale).into();
         }
+        self.session.set_status(t("status.ready", self.locale));
         cx.notify();
     }
 
-    fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.theme_pref = self.theme_pref.cycle();
+    fn set_theme(&mut self, pref: ThemePreference, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_pref = pref;
         self.apply_theme(Some(window), cx);
-        self.rebuild_plot(cx);
+        if self.session.active_plot().is_some() {
+            self.rebuild_plot(cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn apply_theme(&self, window: Option<&mut Window>, cx: &mut Context<Self>) {
@@ -244,27 +244,19 @@ impl StudioApp {
                         .session
                         .dataset(id)
                         .and_then(|d| d.variables().first().map(|v| v.name.clone()));
+                    self.main_tab = MainTab::Data;
+                    self.plot_image = None;
+                    self.probe_text = t("plot.probe_hint", self.locale).into();
+                    self.error = "".into();
+                    self.session.set_status(format!(
+                        "{} {}",
+                        t("status.opened", self.locale),
+                        path.display()
+                    ));
                 }
                 Err(err) => self.error = format!("{err:#}").into(),
             }
-        }
-        cx.notify();
-    }
-
-    fn open_demo(&mut self, cx: &mut Context<Self>) {
-        match self.session.open_demo() {
-            Ok(id) => {
-                self.selected_dataset = Some(id);
-                self.selected_variable = Some("T2".into());
-                let _ = self
-                    .session
-                    .create_plot_for_variable(id, "T2", PlotKind::Heatmap);
-                self.rebuild_plot(cx);
-            }
-            Err(err) => {
-                self.error = format!("{err:#}").into();
-                cx.notify();
-            }
+            cx.notify();
         }
     }
 
@@ -281,7 +273,10 @@ impl StudioApp {
             return;
         };
         match self.session.create_plot_for_variable(ds, &var, kind) {
-            Ok(_) => self.rebuild_plot(cx),
+            Ok(_) => {
+                self.main_tab = MainTab::Plot;
+                self.rebuild_plot(cx);
+            }
             Err(err) => {
                 self.error = format!("{err:#}").into();
                 cx.notify();
@@ -293,10 +288,11 @@ impl StudioApp {
         let Some(plot) = self.session.active_plot() else {
             return;
         };
-        let cur = plot.time_index as isize;
-        let next = (cur + delta).max(0) as usize;
+        let next = (plot.time_index as isize + delta).max(0) as usize;
         if let Err(err) = self.session.set_time_index(next) {
             self.error = format!("{err:#}").into();
+            cx.notify();
+            return;
         }
         self.rebuild_plot(cx);
     }
@@ -309,6 +305,8 @@ impl StudioApp {
             return;
         };
         let Ok(ds_id) = Uuid::parse_str(&plot.dataset_id).map(DatasetId) else {
+            self.error = t("error.invalid_dataset", locale).into();
+            cx.notify();
             return;
         };
         let Ok(array) = self
@@ -354,6 +352,10 @@ impl StudioApp {
         }
         cx.notify();
     }
+
+    fn locale(&self) -> Locale {
+        self.locale
+    }
 }
 
 impl Render for StudioApp {
@@ -362,6 +364,8 @@ impl Render for StudioApp {
         let locale = self.locale;
         let language_pref = self.language_pref;
         let theme_pref = self.theme_pref;
+        let settings_open = self.settings_open;
+        let main_tab = self.main_tab;
         let datasets: Vec<(DatasetId, String, String)> = self
             .session
             .datasets()
@@ -407,13 +411,32 @@ impl Render for StudioApp {
             .map(|p| p.selection.dims.clone())
             .unwrap_or_default();
 
+        let dataset_summary = selected_ds.and_then(|id| {
+            self.session.dataset(id).map(|d| {
+                (
+                    d.name.clone(),
+                    d.format.to_string(),
+                    d.source.display().to_string(),
+                    d.variables().len(),
+                )
+            })
+        });
+        let variable_meta = selected_ds.and_then(|id| {
+            self.session.dataset(id).and_then(|d| {
+                selected_var
+                    .as_ref()
+                    .and_then(|name| d.variable(name).cloned())
+            })
+        });
+
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(toolbar(locale, language_pref, theme_pref, cx))
+            .child(toolbar(locale, cx))
             .child(
                 div()
                     .flex()
@@ -422,101 +445,191 @@ impl Render for StudioApp {
                     .min_h_0()
                     .child(sidebar(
                         locale,
-                        datasets,
-                        variables,
+                        &datasets,
+                        &variables,
                         selected_ds,
-                        selected_var,
+                        selected_var.as_deref(),
                         cx,
                     ))
-                    .child(plot_area(locale, plot_image, plot_epoch, probe, error, cx))
-                    .child(inspector(locale, self, active_plot.as_ref(), &dims, cx)),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(main_tabs(locale, main_tab, cx))
+                            .child(match main_tab {
+                                MainTab::Data => data_pane(
+                                    locale,
+                                    dataset_summary,
+                                    variable_meta.as_ref(),
+                                    cx,
+                                )
+                                .into_any_element(),
+                                MainTab::Plot => plot_pane(
+                                    locale,
+                                    plot_image,
+                                    plot_epoch,
+                                    probe,
+                                    error.clone(),
+                                    cx,
+                                )
+                                .into_any_element(),
+                            }),
+                    )
+                    .child(inspector(
+                        locale,
+                        variable_meta.as_ref(),
+                        active_plot.as_ref(),
+                        &dims,
+                        cx,
+                    )),
             )
-            .child(status_bar(locale, &status, cx))
+            .child(status_bar(locale, &status, &error, cx))
+            .when(settings_open, |el| {
+                el.child(settings_overlay(locale, language_pref, theme_pref, cx))
+            })
     }
 }
 
-fn toolbar(
-    locale: Locale,
-    language_pref: LanguagePreference,
-    theme_pref: ThemePreference,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
+fn toolbar(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_2()
-        .px_3()
+        .gap_3()
+        .px_4()
         .py_2()
         .border_b_1()
         .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
         .child(
             div()
                 .flex()
                 .flex_col()
-                .child(Label::new(APP_NAME).text_sm())
+                .gap_0()
+                .child(Label::new(APP_NAME).font_semibold())
                 .child(
                     Label::new(app_tagline(locale))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground),
                 ),
         )
+        .child(div().w(px(12.)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    Label::new(t("menu.file", locale))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(
+                    Button::new("open")
+                        .label(t("action.open", locale))
+                        .icon(IconName::FolderOpen)
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    Label::new(t("menu.view", locale))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .child(
+                    Button::new("heatmap")
+                        .label(t("action.heatmap", locale))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.plot_selected(PlotKind::Heatmap, cx)
+                        })),
+                )
+                .child(
+                    Button::new("line")
+                        .label(t("action.line", locale))
+                        .on_click(cx.listener(|this, _, _, cx| this.plot_selected(PlotKind::Line, cx))),
+                )
+                .child(
+                    Button::new("export")
+                        .label(t("action.export", locale))
+                        .icon(IconName::HardDrive)
+                        .on_click(cx.listener(|this, _, _, cx| this.export_active(cx))),
+                ),
+        )
         .child(div().flex_1())
         .child(
-            Button::new("open")
-                .label(t("action.open", locale))
-                .icon(IconName::FolderOpen)
-                .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
-        )
-        .child(
-            Button::new("demo")
-                .label(t("action.demo", locale))
-                .primary()
-                .on_click(cx.listener(|this, _, _, cx| this.open_demo(cx))),
-        )
-        .child(
-            Button::new("heatmap")
-                .label(t("action.heatmap", locale))
+            Button::new("settings")
+                .label(t("action.settings", locale))
+                .icon(IconName::Settings)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.plot_selected(PlotKind::Heatmap, cx)
+                    this.settings_open = true;
+                    cx.notify();
                 })),
         )
-        .child(
-            Button::new("line")
-                .label(t("action.line", locale))
-                .on_click(cx.listener(|this, _, _, cx| this.plot_selected(PlotKind::Line, cx))),
-        )
-        .child(
-            Button::new("export")
-                .label(t("action.export", locale))
-                .icon(IconName::HardDrive)
-                .on_click(cx.listener(|this, _, _, cx| this.export_active(cx))),
-        )
-        .child(
-            Button::new("lang")
-                .label(language_pref.label(locale))
-                .on_click(cx.listener(|this, _, _, cx| this.cycle_language(cx))),
-        )
-        .child(
-            Button::new("theme")
-                .label(theme_pref.label(locale))
-                .icon(if matches!(theme_pref, ThemePreference::Light) {
-                    IconName::Sun
-                } else if matches!(theme_pref, ThemePreference::Dark) {
-                    IconName::Moon
-                } else {
-                    IconName::Settings
-                })
-                .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
-        )
+}
+
+fn main_tabs(
+    locale: Locale,
+    active: MainTab,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let tab = |id: &'static str, label: String, selected: bool, target: MainTab, cx: &mut Context<StudioApp>| {
+        let accent = cx.theme().accent;
+        Button::new(id)
+            .label(label)
+            .when(selected, |b| b.primary())
+            .when(!selected, |b| b.ghost())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.main_tab = target;
+                cx.notify();
+            }))
+            .border_b_2()
+            .border_color(if selected {
+                accent
+            } else {
+                gpui_kit::transparent_black()
+            })
+    };
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .pt_2()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(tab(
+            "tab-data",
+            t("panel.browse", locale),
+            active == MainTab::Data,
+            MainTab::Data,
+            cx,
+        ))
+        .child(tab(
+            "tab-plot",
+            t("panel.plot", locale),
+            active == MainTab::Plot,
+            MainTab::Plot,
+            cx,
+        ))
 }
 
 fn sidebar(
     locale: Locale,
-    datasets: Vec<(DatasetId, String, String)>,
-    variables: Vec<(String, String, String)>,
+    datasets: &[(DatasetId, String, String)],
+    variables: &[(String, String, String)],
     selected_ds: Option<DatasetId>,
-    selected_var: Option<String>,
+    selected_var: Option<&str>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
@@ -527,53 +640,54 @@ fn sidebar(
         .border_r_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().sidebar)
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(Label::new(t("panel.datasets", locale))),
-        )
+        .child(section_header(t("panel.datasets", locale), cx))
         .child(
             div().flex().flex_col().p_2().gap_1().children(
-                datasets.into_iter().map(|(id, name, format)| {
-                    let selected = selected_ds == Some(id);
-                    let accent = cx.theme().accent.opacity(0.2);
-                    let hover = cx.theme().accent.opacity(0.12);
-                    div()
-                        .id(ElementId::Name(format!("ds-{id}").into()))
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .when(selected, |el| el.bg(accent))
-                        .hover(|el| el.bg(hover))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_dataset = Some(id);
-                            this.selected_variable = this
-                                .session
-                                .dataset(id)
-                                .and_then(|d| d.variables().first().map(|v| v.name.clone()));
-                            cx.notify();
-                        }))
-                        .child(Label::new(name))
-                        .child(
-                            Label::new(format)
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                }),
+                if datasets.is_empty() {
+                    vec![Label::new(t("browse.empty", locale))
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .into_any_element()]
+                } else {
+                    datasets
+                        .iter()
+                        .map(|(id, name, format)| {
+                            let id = *id;
+                            let selected = selected_ds == Some(id);
+                            let accent = cx.theme().accent.opacity(0.18);
+                            let hover = cx.theme().accent.opacity(0.10);
+                            div()
+                                .id(ElementId::Name(format!("ds-{id}").into()))
+                                .px_2()
+                                .py_1p5()
+                                .rounded_md()
+                                .when(selected, |el| el.bg(accent))
+                                .hover(|el| el.bg(hover))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.selected_dataset = Some(id);
+                                    this.selected_variable = this
+                                        .session
+                                        .dataset(id)
+                                        .and_then(|d| {
+                                            d.variables().first().map(|v| v.name.clone())
+                                        });
+                                    this.main_tab = MainTab::Data;
+                                    cx.notify();
+                                }))
+                                .child(Label::new(name.clone()))
+                                .child(
+                                    Label::new(format.clone())
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground),
+                                )
+                                .into_any_element()
+                        })
+                        .collect()
+                },
             ),
         )
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_y_1()
-                .border_color(cx.theme().border)
-                .child(Label::new(t("panel.variables", locale))),
-        )
+        .child(section_header(t("panel.variables", locale), cx))
         .child(
             div()
                 .flex()
@@ -583,24 +697,25 @@ fn sidebar(
                 .p_2()
                 .gap_1()
                 .overflow_hidden()
-                .children(variables.into_iter().map(|(name, long, shape)| {
-                    let selected = selected_var.as_deref() == Some(name.as_str());
+                .children(variables.iter().map(|(name, long, shape)| {
+                    let selected = selected_var == Some(name.as_str());
                     let name_owned = name.clone();
-                    let accent = cx.theme().accent.opacity(0.2);
-                    let hover = cx.theme().accent.opacity(0.12);
+                    let accent = cx.theme().accent.opacity(0.18);
+                    let hover = cx.theme().accent.opacity(0.10);
                     div()
                         .id(ElementId::Name(format!("var-{name}").into()))
                         .px_2()
-                        .py_1()
+                        .py_1p5()
                         .rounded_md()
                         .when(selected, |el| el.bg(accent))
                         .hover(|el| el.bg(hover))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_variable = Some(name_owned.clone());
+                            this.main_tab = MainTab::Data;
                             cx.notify();
                         }))
-                        .child(Label::new(long))
+                        .child(Label::new(long.clone()))
                         .child(
                             Label::new(format!("{name}  {shape}"))
                                 .text_xs()
@@ -610,7 +725,131 @@ fn sidebar(
         )
 }
 
-fn plot_area(
+fn section_header(title: String, cx: &mut Context<StudioApp>) -> impl IntoElement {
+    div()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(
+            Label::new(title)
+                .text_xs()
+                .font_semibold()
+                .text_color(cx.theme().muted_foreground),
+        )
+}
+
+fn data_pane(
+    locale: Locale,
+    dataset: Option<(String, String, String, usize)>,
+    variable: Option<&data_core::VariableMetadata>,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .p_4()
+        .gap_4()
+        .child(
+            Label::new(t("browse.hint", locale))
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(match dataset {
+            None => div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(
+                    Label::new(t("browse.empty", locale))
+                        .text_color(cx.theme().muted_foreground),
+                )
+                .into_any_element(),
+            Some((name, format, source, n_vars)) => div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(info_card(
+                    t("panel.dataset_info", locale),
+                    vec![
+                        (t("meta.name", locale), name),
+                        (t("meta.format", locale), format),
+                        (t("meta.path", locale), source),
+                        (
+                            t("panel.variables", locale),
+                            n_vars.to_string(),
+                        ),
+                    ],
+                    cx,
+                ))
+                .child(match variable {
+                    Some(v) => info_card(
+                        t("panel.variable_info", locale),
+                        vec![
+                            (t("meta.name", locale), v.name.clone()),
+                            (t("meta.dtype", locale), v.dtype.to_string()),
+                            (t("meta.shape", locale), format!("{:?}", v.shape)),
+                            (
+                                t("meta.units", locale),
+                                v.units.clone().unwrap_or_else(|| "—".into()),
+                            ),
+                            (t("meta.dims", locale), v.dimensions.join(", ")),
+                            (
+                                t("meta.fill", locale),
+                                format!("{:?}", v.fill_value),
+                            ),
+                            (
+                                t("meta.scale", locale),
+                                format!("{:?}", v.scale_factor),
+                            ),
+                            (
+                                t("meta.offset", locale),
+                                format!("{:?}", v.add_offset),
+                            ),
+                        ],
+                        cx,
+                    )
+                    .into_any_element(),
+                    None => div().into_any_element(),
+                })
+                .into_any_element(),
+        })
+}
+
+fn info_card(
+    title: String,
+    rows: Vec<(String, String)>,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().sidebar)
+        .child(Label::new(title).font_semibold())
+        .children(rows.into_iter().map(|(k, v)| {
+            div()
+                .flex()
+                .flex_row()
+                .gap_3()
+                .child(
+                    Label::new(k)
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .w(px(96.)),
+                )
+                .child(Label::new(v).text_sm())
+        }))
+}
+
+fn plot_pane(
     locale: Locale,
     plot_image: Option<Arc<RenderImage>>,
     plot_epoch: String,
@@ -628,7 +867,6 @@ fn plot_area(
         .flex()
         .flex_col()
         .flex_1()
-        .min_w_0()
         .min_h_0()
         .child(
             div()
@@ -640,7 +878,6 @@ fn plot_area(
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .child(Label::new(t("panel.plot", locale)))
                 .child(div().flex_1())
                 .child(
                     Button::new("time-prev")
@@ -682,7 +919,16 @@ fn plot_area(
                                         .object_fit(ObjectFit::Contain)
                                         .size_full()
                                         .into_any_element(),
-                                    None => Label::new(t("plot.empty", locale)).into_any_element(),
+                                    None => div()
+                                        .flex()
+                                        .size_full()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Label::new(t("plot.empty", locale))
+                                                .text_color(cx.theme().muted_foreground),
+                                        )
+                                        .into_any_element(),
                                 }),
                         )
                         .child(
@@ -708,20 +954,11 @@ fn plot_area(
 
 fn inspector(
     locale: Locale,
-    app: &StudioApp,
+    variable: Option<&data_core::VariableMetadata>,
     plot: Option<&plot_core::PlotDocument>,
     dims: &[(String, DimSel)],
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let meta = app
-        .selected_dataset
-        .and_then(|id| app.session.dataset(id))
-        .and_then(|d| {
-            app.selected_variable
-                .as_ref()
-                .and_then(|v| d.variable(v).cloned())
-        });
-
     div()
         .flex()
         .flex_col()
@@ -730,107 +967,76 @@ fn inspector(
         .border_l_1()
         .border_color(cx.theme().border)
         .bg(cx.theme().sidebar)
+        .child(section_header(t("panel.inspector", locale), cx))
         .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(Label::new(t("panel.inspector", locale))),
+            div().flex().flex_col().gap_1().p_3().children(
+                variable
+                    .map(|v| {
+                        vec![
+                            format!("{}: {}", t("meta.name", locale), v.name),
+                            format!("{}: {}", t("meta.dtype", locale), v.dtype),
+                            format!("{}: {:?}", t("meta.shape", locale), v.shape),
+                            format!(
+                                "{}: {}",
+                                t("meta.units", locale),
+                                v.units.clone().unwrap_or_else(|| "—".into())
+                            ),
+                            format!("{}: {}", t("meta.dims", locale), v.dimensions.join(", ")),
+                        ]
+                    })
+                    .unwrap_or_else(|| vec![t("none", locale)])
+                    .into_iter()
+                    .map(|line| Label::new(line).text_xs()),
+            ),
         )
+        .child(section_header(t("panel.slice", locale), cx))
         .child(
-            div().flex().flex_col().gap_2().p_3().children(meta.into_iter().map(|v| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(Label::new(v.display_name().to_string()))
-                    .child(
-                        Label::new(format!("{}: {}", t("meta.name", locale), v.name)).text_xs(),
-                    )
-                    .child(
-                        Label::new(format!("{}: {}", t("meta.dtype", locale), v.dtype)).text_xs(),
-                    )
-                    .child(
-                        Label::new(format!("{}: {:?}", t("meta.shape", locale), v.shape)).text_xs(),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "{}: {}",
-                            t("meta.units", locale),
-                            v.units.clone().unwrap_or_else(|| "—".into())
-                        ))
-                        .text_xs(),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "{}: {}",
-                            t("meta.dims", locale),
-                            v.dimensions.join(", ")
-                        ))
-                        .text_xs(),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "{}: {:?}  {}: {:?}  {}: {:?}",
-                            t("meta.fill", locale),
-                            v.fill_value,
-                            t("meta.scale", locale),
-                            v.scale_factor,
-                            t("meta.offset", locale),
-                            v.add_offset
-                        ))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
-                    )
-            })),
+            div().flex().flex_col().gap_1().p_3().children(
+                if dims.is_empty() {
+                    vec![Label::new(t("none", locale)).text_xs().into_any_element()]
+                } else {
+                    dims.iter()
+                        .map(|(name, sel)| {
+                            let text = match sel {
+                                DimSel::All { stride } => {
+                                    format!(
+                                        "{name}: {} (stride {stride})",
+                                        t("slice.all", locale)
+                                    )
+                                }
+                                DimSel::Index(i) => {
+                                    format!("{name}: {} {i}", t("slice.index", locale))
+                                }
+                                DimSel::Range { start, end, stride } => {
+                                    format!("{name}: [{start},{end}) /{stride}")
+                                }
+                            };
+                            Label::new(text).text_xs().into_any_element()
+                        })
+                        .collect()
+                },
+            ),
         )
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_y_1()
-                .border_color(cx.theme().border)
-                .child(Label::new(t("panel.slice", locale))),
-        )
-        .child(
-            div().flex().flex_col().gap_1().p_3().children(dims.iter().map(|(name, sel)| {
-                let text = match sel {
-                    DimSel::All { stride } => {
-                        format!("{name}: {} (stride {stride})", t("slice.all", locale))
-                    }
-                    DimSel::Index(i) => {
-                        format!("{name}: {} {i}", t("slice.index", locale))
-                    }
-                    DimSel::Range { start, end, stride } => {
-                        format!("{name}: [{start},{end}) /{stride}")
-                    }
-                };
-                Label::new(text).text_xs()
-            })),
-        )
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(cx.theme().border)
-                .child(Label::new(t("panel.active_plot", locale))),
-        )
+        .child(section_header(t("panel.active_plot", locale), cx))
         .child(
             div().p_3().child(
                 Label::new(
                     plot.map(|p| {
                         format!("{} · {} · t={}", p.kind.as_str(), p.variable, p.time_index)
                     })
-                    .unwrap_or_else(|| t("none", locale).into()),
+                    .unwrap_or_else(|| t("none", locale)),
                 )
                 .text_xs(),
             ),
         )
 }
 
-fn status_bar(locale: Locale, status: &str, cx: &mut Context<StudioApp>) -> impl IntoElement {
+fn status_bar(
+    locale: Locale,
+    status: &str,
+    error: &SharedString,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -839,12 +1045,148 @@ fn status_bar(locale: Locale, status: &str, cx: &mut Context<StudioApp>) -> impl
         .py_1()
         .border_t_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().background)
+        .bg(cx.theme().sidebar)
         .child(Label::new(status.to_string()).text_xs())
+        .when(!error.is_empty(), |el| {
+            el.child(div().w(px(12.))).child(
+                Label::new(error.clone())
+                    .text_xs()
+                    .text_color(rgb(0xE11D48)),
+            )
+        })
         .child(div().flex_1())
         .child(
             Label::new(t("status.formats", locale))
                 .text_xs()
                 .text_color(cx.theme().muted_foreground),
+        )
+}
+
+fn settings_overlay(
+    locale: Locale,
+    language_pref: LanguagePreference,
+    theme_pref: ThemePreference,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hsla(0., 0., 0., 0.45))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.settings_open = false;
+                cx.notify();
+            }),
+        )
+        .child(
+            div()
+                .w(px(440.))
+                .max_h(px(560.))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded_xl()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().background)
+                .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(Label::new(t("settings.title", locale)).font_semibold())
+                        .child(div().flex_1())
+                        .child(
+                            Button::new("settings-close")
+                                .label(t("action.close", locale))
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.settings_open = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(Label::new(t("settings.general", locale)).text_xs().font_semibold())
+                .child(Label::new(t("settings.language", locale)).text_xs())
+                .child(
+                    div().flex().flex_row().gap_2().children(
+                        LanguagePreference::all().into_iter().map(|pref| {
+                            let selected = language_pref == pref;
+                            Button::new(format!("lang-{pref:?}"))
+                                .label(pref.option_label(locale))
+                                .when(selected, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_language(pref, cx);
+                                }))
+                        }),
+                    ),
+                )
+                .child(Label::new(t("settings.theme", locale)).text_xs())
+                .child(
+                    div().flex().flex_row().gap_2().children(
+                        ThemePreference::all().into_iter().map(|pref| {
+                            let selected = theme_pref == pref;
+                            Button::new(format!("theme-{pref:?}"))
+                                .label(pref.option_label(locale))
+                                .when(selected, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.set_theme(pref, window, cx);
+                                }))
+                        }),
+                    ),
+                )
+                .child(
+                    div()
+                        .mt_2()
+                        .pt_3()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(Label::new(t("settings.about", locale)).text_xs().font_semibold())
+                        .child(
+                            Label::new(format!(
+                                "{}: {} {}",
+                                t("settings.version", locale),
+                                APP_NAME,
+                                APP_VERSION
+                            ))
+                            .text_sm(),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{}: {}",
+                                t("settings.license", locale),
+                                APP_LICENSE
+                            ))
+                            .text_sm(),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{}: {}",
+                                t("settings.formats", locale),
+                                t("status.formats", locale)
+                            ))
+                            .text_sm(),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{}: Rust · GPUI Kit · Plot Engine",
+                                t("settings.stack", locale)
+                            ))
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground),
+                        ),
+                ),
         )
 }

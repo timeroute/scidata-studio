@@ -11,9 +11,15 @@
 
 ### 新增
 
+- 标准工作台布局：数据 / 绘图页签，以及设置对话框（语言、主题、版本）
+- 渐进式工作流：空启动，导入后解析字段，需要时才绘图
 - 可选 Cargo feature：`netcdf` / `hdf5`（默认开启）；Demo 与 GRIB 始终可用
 - Windows / macOS 本地编译说明，以及 GitHub Actions CI（`ubuntu` / `macos` / `windows`，仅编译，暂不打版本）
 - 项目文档双语化：默认英文的 `README.md` / `CHANGELOG.md`，并提供中文对照版本
+
+### 变更
+
+- 桌面端去掉自动加载 Demo 与工具栏「加载 Demo」按钮
 
 ## [0.1.0] - 2026-12-14
 

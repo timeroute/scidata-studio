@@ -10,8 +10,8 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 
 - Desktop workbench: dataset list, variable browser, plot workspace, inspector / slice panel, time-step controls
 - Bilingual UI (English / 简体中文) and light / dark themes (default: follow system language and appearance)
-- Built-in WRF-like demo dataset (T2 heatmap and time series with no external files)
-- Format adapters: `NetCDF` (libnetcdf), `HDF5` (hdf5-metno), `GRIB` (pure Rust `grib`), `Demo`
+- Progressive workflow: empty start → open file → inspect metadata → plot on demand
+- Format adapters: `NetCDF` (libnetcdf), `HDF5` (hdf5-metno), `GRIB` (pure Rust `grib`), plus a Demo adapter for tests
 - Shared dimension-slice model (fixed index / full axis / range)
 - 1-D line plots and 2-D heatmaps with colorbars
 - CSV and image export entry points
@@ -82,13 +82,14 @@ cargo run -p scidata-studio
 
 On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically.
 
-On launch the app loads the demo WRF dataset and draws a `T2` heatmap. You can:
+The window starts empty. Typical flow:
 
-1. Select a variable on the left
-2. Click **Heatmap** / **Line** to create a plot
-3. Step time with **◀ Time / Time ▶**
-4. Use **Open…** for local `.nc` / `.h5` / `.grib2` files
-5. Use **Export** for CSV and plot images
+1. **Open…** a local `.nc` / `.h5` / `.grib2` file
+2. Browse datasets and variables; review metadata on the **Data** tab
+3. Click **Heatmap** / **Line** only when you want a plot (**Plot** tab)
+4. Step time with **◀ Time / Time ▶** when a plot exists
+5. Use **Settings** for language, theme, and version info
+6. Use **Export** for CSV and plot images
 
 ### Generate a sample NetCDF
 
