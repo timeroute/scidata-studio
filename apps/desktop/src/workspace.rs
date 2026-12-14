@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::any::Any;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use app_core::AppSession;
@@ -6,6 +7,7 @@ use data_core::{DatasetId, DimSel, VariableMetadata};
 use gpui_kit::component::{
     ActiveTheme, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
+    input::{Input, InputState},
     label::Label,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,6 +23,8 @@ use ui_shell::{
     resolve_locale, t,
 };
 use uuid::Uuid;
+
+use crate::file_pick::{self, PickOutcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum MainTab {
@@ -86,6 +90,8 @@ pub struct StudioApp {
     selected_variable: Option<String>,
     main_tab: MainTab,
     settings_open: bool,
+    path_dialog_open: bool,
+    path_input: Entity<InputState>,
     plot_image: Option<Arc<RenderImage>>,
     plot_size: (u32, u32),
     probe_text: SharedString,
@@ -105,12 +111,18 @@ impl StudioApp {
         let mut session = AppSession::new();
         session.set_status(t("status.ready", locale));
 
+        let path_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("path.placeholder", locale))
+        });
+
         let mut app = Self {
             session,
             selected_dataset: None,
             selected_variable: None,
             main_tab: MainTab::Data,
             settings_open: false,
+            path_dialog_open: false,
+            path_input,
             plot_image: None,
             plot_size: (960, 640),
             probe_text: t("plot.probe_hint", locale).into(),
@@ -282,35 +294,74 @@ impl StudioApp {
         cx.notify();
     }
 
-    fn open_file(&mut self, cx: &mut Context<Self>) {
-        let path = rfd::FileDialog::new()
-            .add_filter(
-                "Scientific data",
-                &["nc", "nc4", "h5", "hdf5", "grib", "grb", "grib2", "grb2"],
-            )
-            .pick_file();
-        if let Some(path) = path {
-            match self.session.open_path(&path) {
-                Ok(id) => {
-                    self.selected_dataset = Some(id);
-                    self.selected_variable = self
-                        .session
-                        .dataset(id)
-                        .and_then(|d| d.variables().first().map(|v| v.name.clone()));
-                    self.main_tab = MainTab::Data;
-                    self.plot_image = None;
-                    self.probe_text = t("plot.probe_hint", self.locale).into();
-                    self.error = "".into();
-                    self.session.set_status(format!(
-                        "{} {}",
-                        t("status.opened", self.locale),
-                        path.display()
-                    ));
-                }
-                Err(err) => self.error = format!("{err:#}").into(),
+    fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let title = t("action.open", self.locale);
+        match file_pick::pick_open_file(&title) {
+            PickOutcome::Path(path) => self.open_path(&path, cx),
+            PickOutcome::Cancelled => {}
+            PickOutcome::Unavailable(reason) => {
+                tracing::warn!(%reason, "file dialog unavailable");
+                self.error = t("error.dialog_unavailable", self.locale).into();
+                self.show_path_dialog(window, cx);
             }
-            cx.notify();
         }
+    }
+
+    fn show_path_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.path_dialog_open = true;
+        self.path_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        cx.notify();
+    }
+
+    fn open_path_from_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.path_input.read(cx).value().to_string();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            self.error = t("error.empty_path", self.locale).into();
+            cx.notify();
+            return;
+        }
+        let path = PathBuf::from(trimmed);
+        self.path_dialog_open = false;
+        self.path_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        self.open_path(&path, cx);
+    }
+
+    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match self.session.open_path(path) {
+            Ok(id) => {
+                self.selected_dataset = Some(id);
+                self.selected_variable = self
+                    .session
+                    .dataset(id)
+                    .and_then(|d| d.variables().first().map(|v| v.name.clone()));
+                self.main_tab = MainTab::Data;
+                self.plot_image = None;
+                self.path_dialog_open = false;
+                self.probe_text = t("plot.probe_hint", self.locale).into();
+                self.error = "".into();
+                self.session.set_status(format!(
+                    "{} {}",
+                    t("status.opened", self.locale),
+                    path.display()
+                ));
+            }
+            Err(err) => self.error = format!("{err:#}").into(),
+        }
+        cx.notify();
+    }
+
+    fn open_dropped_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let Some(path) = paths.paths().iter().find(|p| p.is_file()) else {
+            self.error = t("error.drop_unsupported", self.locale).into();
+            cx.notify();
+            return;
+        };
+        self.open_path(path, cx);
     }
 
     fn plot_selected(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
@@ -368,9 +419,8 @@ impl StudioApp {
         else {
             return;
         };
-        if let Some(path) = rfd::FileDialog::new()
-            .set_file_name(format!("{}.csv", plot.variable))
-            .save_file()
+        if let Some(path) =
+            file_pick::pick_save_file(&t("action.export", locale), &format!("{}.csv", plot.variable))
         {
             match self.session.export_csv(&array, &path) {
                 Ok(()) => self
@@ -381,9 +431,10 @@ impl StudioApp {
         }
         if let (Some(render_img), Some(path)) = (
             self.plot_image.as_ref(),
-            rfd::FileDialog::new()
-                .set_file_name(format!("{}_plot.png", plot.variable))
-                .save_file(),
+            file_pick::pick_save_file(
+                &t("action.export", locale),
+                &format!("{}_plot.png", plot.variable),
+            ),
         ) {
             if let Some(bytes) = render_img.as_bytes(0) {
                 let size = render_img.size(0);
@@ -414,6 +465,8 @@ impl Render for StudioApp {
         let language_pref = self.language_pref;
         let theme_pref = self.theme_pref;
         let settings_open = self.settings_open;
+        let path_dialog_open = self.path_dialog_open;
+        let path_input = self.path_input.clone();
         let main_tab = self.main_tab;
         let empty = self.session.datasets().is_empty();
 
@@ -479,13 +532,24 @@ impl Render for StudioApp {
             })
         });
 
+        let drop_accent = colors.accent_rgb();
+        let drop_soft = ConsoleColors::to_rgb(colors.accent_soft);
+
         div()
+            .id("studio-root")
             .relative()
             .flex()
             .flex_col()
             .size_full()
             .bg(ConsoleColors::to_rgb(colors.canvas))
             .text_color(ConsoleColors::to_rgb(colors.ink))
+            .can_drop(|data: &dyn Any, _, _| data.is::<ExternalPaths>())
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.open_dropped_paths(paths, cx);
+            }))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                style.border_2().border_color(drop_accent).bg(drop_soft)
+            })
             .child(chrome_bar(locale, empty, &colors, cx))
             .child(if empty {
                 hero_empty(locale, &colors, cx).into_any_element()
@@ -519,6 +583,9 @@ impl Render for StudioApp {
                     &colors,
                     cx,
                 ))
+            })
+            .when(path_dialog_open, |el| {
+                el.child(path_overlay(locale, path_input, &colors, cx))
             })
     }
 }
@@ -600,7 +667,15 @@ fn chrome_bar(
                 .label(t("action.open", locale))
                 .icon(IconName::FolderOpen)
                 .primary()
-                .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
+        )
+        .child(
+            Button::new("open-path")
+                .label(t("action.path", locale))
+                .ghost()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.show_path_dialog(window, cx);
+                })),
         )
         .child(
             Button::new("settings")
@@ -688,12 +763,34 @@ fn hero_empty(
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(
-                    Button::new("hero-open")
-                        .label(t("action.open", locale))
-                        .icon(IconName::FolderOpen)
-                        .primary()
-                        .large()
-                        .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("hero-open")
+                                .label(t("action.open", locale))
+                                .icon(IconName::FolderOpen)
+                                .primary()
+                                .large()
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open_file(window, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("hero-path")
+                                .label(t("action.path", locale))
+                                .large()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_path_dialog(window, cx);
+                                })),
+                        ),
+                )
+                .child(
+                    Label::new(t("drop.hint", locale))
+                        .text_sm()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(
                     div()
@@ -1377,6 +1474,92 @@ fn status_bar(
                 .text_xs()
                 .font_family(SharedString::from("monospace"))
                 .text_color(ConsoleColors::to_rgb(colors.muted)),
+        )
+}
+
+fn path_overlay(
+    locale: Locale,
+    path_input: Entity<InputState>,
+    colors: &ConsoleColors,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(hsla(0., 0., 0., 0.5))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.path_dialog_open = false;
+                cx.notify();
+            }),
+        )
+        .child(
+            div()
+                .w(px(520.))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_5()
+                .rounded_xl()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(ConsoleColors::to_rgb(colors.panel))
+                .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(
+                            Label::new(t("path.title", locale))
+                                .font_semibold()
+                                .text_lg(),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            Button::new("path-close")
+                                .label(t("action.close", locale))
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.path_dialog_open = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    Label::new(t("path.hint", locale))
+                        .text_sm()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(Input::new(&path_input).w_full())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new("path-cancel")
+                                .label(t("action.close", locale))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.path_dialog_open = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("path-open")
+                                .label(t("action.open_path", locale))
+                                .primary()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_path_from_dialog(window, cx);
+                                })),
+                        ),
+                ),
         )
 }
 

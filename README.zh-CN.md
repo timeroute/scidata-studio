@@ -76,15 +76,15 @@ GitHub Actions 会在推送到 `main` 时自动编译 Linux / macOS / Windows（
 ## 运行
 
 ```bash
-source scripts/env.sh   # Linux：HDF5 前缀 + 无 GPU 时的 lavapipe
+source scripts/env.sh   # Linux：HDF5 前缀 + lavapipe + 按需会话 D-Bus
 cargo run -p scidata-studio
 ```
 
-无独立 GPU 的 Linux 下，`scripts/env.sh` 会自动指向 lavapipe ICD。
+无独立 GPU 的 Linux 下，`scripts/env.sh` 会自动指向 lavapipe ICD。Linux 原生文件对话框需要安装 `zenity`（或 xdg-desktop-portal）；也可拖放文件，或使用 **输入路径**。
 
 窗口默认空白。典型流程：
 
-1. 用 **打开…** 选择本地 `.nc` / `.h5` / `.grib2` 文件
+1. **打开文件**、将 `.nc` / `.h5` / `.grib2` 拖入窗口，或使用 **输入路径**
 2. 在左侧浏览数据集与变量，在 **数据** 页查看元数据
 3. 需要可视化时再点 **热力图** / **曲线**（进入 **绘图** 页）
 4. 有图表后可用 **◀ 时次 / 时次 ▶** 切换时间步

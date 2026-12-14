@@ -76,15 +76,15 @@ GitHub Actions builds Linux / macOS / Windows on every push to `main` (compile o
 ## Run
 
 ```bash
-source scripts/env.sh   # Linux: HDF5 prefix + lavapipe when no GPU is available
+source scripts/env.sh   # Linux: HDF5 prefix + lavapipe + session D-Bus when needed
 cargo run -p scidata-studio
 ```
 
-On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically.
+On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. For native file dialogs on Linux, install `zenity` (or xdg-desktop-portal); the app also accepts drag-and-drop and an **Enter path** dialog.
 
 The window starts empty. Typical flow:
 
-1. **Open…** a local `.nc` / `.h5` / `.grib2` file
+1. **Open file**, drag a `.nc` / `.h5` / `.grib2` onto the window, or use **Enter path**
 2. Browse datasets and variables; review metadata on the **Data** tab
 3. Click **Heatmap** / **Line** only when you want a plot (**Plot** tab)
 4. Step time with **◀ Time / Time ▶** when a plot exists

@@ -16,10 +16,16 @@
 - 可选 Cargo feature：`netcdf` / `hdf5`（默认开启）；Demo 与 GRIB 始终可用
 - Windows / macOS 本地编译说明，以及 GitHub Actions CI（`ubuntu` / `macos` / `windows`，仅编译，暂不打版本）
 - 项目文档双语化：默认英文的 `README.md` / `CHANGELOG.md`，并提供中文对照版本
+- 支持拖放导入文件；系统选择器不可用时提供 **输入路径** 对话框
+- Linux 优先通过 zenity 打开/保存，`scripts/env.sh` 补齐会话 D-Bus
 
 ### 变更
 
 - 桌面端去掉自动加载 Demo 与工具栏「加载 Demo」按钮
+
+### 修复
+
+- Linux 无 xdg-desktop-portal / zenity 的虚拟机上，「打开文件」不再静默失败
 
 ## [0.1.0] - 2026-12-14
 

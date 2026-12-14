@@ -1,3 +1,4 @@
+mod file_pick;
 mod workspace;
 
 use gpui_kit::component::{Theme, ThemeMode};
