@@ -20,8 +20,8 @@ use plot_line::LinePlot;
 use render_api::PlotRenderer;
 use smallvec::smallvec;
 use ui_shell::{
-    APP_LICENSE, APP_NAME, APP_VERSION, LanguagePreference, Locale, ThemePreference, app_tagline,
-    resolve_locale, t,
+    APP_LICENSE, APP_NAME, APP_VERSION, LanguagePreference, Locale, ThemePreference, resolve_locale,
+    t,
 };
 use uuid::Uuid;
 
@@ -641,19 +641,7 @@ fn chrome_bar(
                         .rounded_full()
                         .bg(colors.accent_rgb()),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(Label::new(APP_NAME).font_semibold().text_sm())
-                        .when(!empty, |el| {
-                            el.child(
-                                Label::new(app_tagline(locale))
-                                    .text_xs()
-                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
-                            )
-                        }),
-                ),
+                .child(Label::new(APP_NAME).font_semibold().text_sm()),
         )
         .child(div().flex_1())
         .when(!empty, |el| {
