@@ -33,9 +33,14 @@ tracing-subscriber.workspace = true
 ui-shell.workspace = true
 uuid.workspace = true
 
-# gen_sample
-netcdf = { version = "0.12", optional = true }
+# gen_sample binary (optional; needs system libnetcdf)
+libnetcdf = { package = "netcdf", version = "0.12", optional = true }
 
 [features]
-default = ["gen-netcdf"]
-gen-netcdf = ["dep:netcdf"]
+default = ["netcdf", "hdf5", "gen-netcdf"]
+# Propagate native format adapters from app-core (needs system libs).
+netcdf = ["app-core/netcdf"]
+hdf5 = ["app-core/hdf5"]
+gen-netcdf = ["dep:libnetcdf"]
+# Demo + pure-Rust GRIB only (no system NetCDF/HDF5):
+#   cargo build -p scidata-studio --no-default-features

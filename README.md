@@ -22,7 +22,13 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 
 - Rust **1.85+** (recommended 1.100; see `rust-toolchain.toml`)
 
-### System libraries (Linux example)
+Default features enable **NetCDF** and **HDF5** (system libraries required). Demo + pure-Rust GRIB always build. To skip native formats:
+
+```bash
+cargo build -p scidata-studio --no-default-features
+```
+
+### Linux
 
 ```bash
 sudo apt-get install -y \
@@ -31,33 +37,50 @@ sudo apt-get install -y \
   libxkbcommon-dev libxkbcommon-x11-dev \
   libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
   libwayland-dev \
-  libnetcdf-dev libhdf5-dev libeccodes-dev
+  libnetcdf-dev libhdf5-dev \
+  mesa-vulkan-drivers
 ```
 
-On Ubuntu, HDF5 headers live under `/usr/include/hdf5/serial`. Before building you can set:
-
-```bash
-export HDF5_DIR=/tmp/hdf5-prefix
-mkdir -p "$HDF5_DIR/include" "$HDF5_DIR/lib"
-ln -sfn /usr/include/hdf5/serial/* "$HDF5_DIR/include/"
-ln -sfn /usr/lib/x86_64-linux-gnu/libhdf5_serial.so "$HDF5_DIR/lib/libhdf5.so"
-```
-
-Or simply:
+On Ubuntu, HDF5 headers live under `/usr/include/hdf5/serial`. Before building:
 
 ```bash
 ./scripts/setup-hdf5-env.sh
 source scripts/env.sh
 ```
 
+### macOS
+
+```bash
+brew install netcdf hdf5 pkg-config
+export HDF5_DIR="$(brew --prefix hdf5)"
+export NETCDF_DIR="$(brew --prefix netcdf)"
+export PKG_CONFIG_PATH="$NETCDF_DIR/lib/pkgconfig:$HDF5_DIR/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+cargo build -p scidata-studio --release
+```
+
+### Windows
+
+Use [vcpkg](https://vcpkg.io/) (MSVC toolchain):
+
+```powershell
+vcpkg install hdf5:x64-windows netcdf-c:x64-windows
+$env:HDF5_DIR = "$env:VCPKG_ROOT\installed\x64-windows"
+$env:NETCDF_DIR = "$env:VCPKG_ROOT\installed\x64-windows"
+$env:PATH = "$env:HDF5_DIR\bin;$env:PATH"
+# Install a Vulkan SDK for GPUI linking, then:
+cargo build -p scidata-studio --release
+```
+
+GitHub Actions builds Linux / macOS / Windows on every push to `main` (compile only; no versioned releases yet). See `.github/workflows/ci.yml`.
+
 ## Run
 
 ```bash
-source scripts/env.sh   # HDF5 prefix + lavapipe when no GPU is available
+source scripts/env.sh   # Linux: HDF5 prefix + lavapipe when no GPU is available
 cargo run -p scidata-studio
 ```
 
-On GPU-less Linux, install `mesa-vulkan-drivers`; `scripts/env.sh` points at the lavapipe ICD automatically.
+On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically.
 
 On launch the app loads the demo WRF dataset and draws a `T2` heatmap. You can:
 

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional `netcdf` / `hdf5` Cargo features (default on); Demo + GRIB always available
+- Windows / macOS local build notes and GitHub Actions CI (`ubuntu` / `macos` / `windows`, compile only — no versioned releases yet)
 - Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts
 
 ## [0.1.0] - 2026-12-14

@@ -13,10 +13,17 @@ data-processing.workspace = true
 format-api.workspace = true
 format-demo.workspace = true
 format-grib.workspace = true
-format-hdf5.workspace = true
-format-netcdf.workspace = true
+format-hdf5 = { workspace = true, optional = true }
+format-netcdf = { workspace = true, optional = true }
 plot-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+
+[features]
+default = ["netcdf", "hdf5"]
+# System libraries: libnetcdf / libhdf5 (see README).
+netcdf = ["dep:format-netcdf"]
+hdf5 = ["dep:format-hdf5"]
+# Demo + pure-Rust GRIB always available; native formats are optional.

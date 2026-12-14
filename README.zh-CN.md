@@ -22,7 +22,13 @@
 
 - Rust **1.85+**（推荐 1.100，见 `rust-toolchain.toml`）
 
-### 系统库（Linux 示例）
+默认 feature 会启用 **NetCDF** 与 **HDF5**（需要系统库）。Demo 与纯 Rust GRIB 始终可编。若跳过原生格式：
+
+```bash
+cargo build -p scidata-studio --no-default-features
+```
+
+### Linux
 
 ```bash
 sudo apt-get install -y \
@@ -31,33 +37,50 @@ sudo apt-get install -y \
   libxkbcommon-dev libxkbcommon-x11-dev \
   libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
   libwayland-dev \
-  libnetcdf-dev libhdf5-dev libeccodes-dev
+  libnetcdf-dev libhdf5-dev \
+  mesa-vulkan-drivers
 ```
 
-Ubuntu 的 HDF5 头文件在 `/usr/include/hdf5/serial`。构建前可设置：
-
-```bash
-export HDF5_DIR=/tmp/hdf5-prefix
-mkdir -p "$HDF5_DIR/include" "$HDF5_DIR/lib"
-ln -sfn /usr/include/hdf5/serial/* "$HDF5_DIR/include/"
-ln -sfn /usr/lib/x86_64-linux-gnu/libhdf5_serial.so "$HDF5_DIR/lib/libhdf5.so"
-```
-
-也可直接运行：
+Ubuntu 的 HDF5 头文件在 `/usr/include/hdf5/serial`。构建前：
 
 ```bash
 ./scripts/setup-hdf5-env.sh
 source scripts/env.sh
 ```
 
+### macOS
+
+```bash
+brew install netcdf hdf5 pkg-config
+export HDF5_DIR="$(brew --prefix hdf5)"
+export NETCDF_DIR="$(brew --prefix netcdf)"
+export PKG_CONFIG_PATH="$NETCDF_DIR/lib/pkgconfig:$HDF5_DIR/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+cargo build -p scidata-studio --release
+```
+
+### Windows
+
+推荐用 [vcpkg](https://vcpkg.io/)（MSVC 工具链）：
+
+```powershell
+vcpkg install hdf5:x64-windows netcdf-c:x64-windows
+$env:HDF5_DIR = "$env:VCPKG_ROOT\installed\x64-windows"
+$env:NETCDF_DIR = "$env:VCPKG_ROOT\installed\x64-windows"
+$env:PATH = "$env:HDF5_DIR\bin;$env:PATH"
+# 安装 Vulkan SDK 供 GPUI 链接，然后：
+cargo build -p scidata-studio --release
+```
+
+GitHub Actions 会在推送到 `main` 时自动编译 Linux / macOS / Windows（仅编译，暂不打版本发布）。见 `.github/workflows/ci.yml`。
+
 ## 运行
 
 ```bash
-source scripts/env.sh   # HDF5 前缀 + 无 GPU 时的 lavapipe
+source scripts/env.sh   # Linux：HDF5 前缀 + 无 GPU 时的 lavapipe
 cargo run -p scidata-studio
 ```
 
-无独立 GPU 的 Linux 环境需安装 `mesa-vulkan-drivers`，`scripts/env.sh` 会自动指向 lavapipe ICD。
+无独立 GPU 的 Linux 下，`scripts/env.sh` 会自动指向 lavapipe ICD。
 
 启动后会自动加载 Demo WRF 数据并绘制 `T2` 热力图。可：
 

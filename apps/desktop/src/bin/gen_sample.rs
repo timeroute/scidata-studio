@@ -1,7 +1,9 @@
 //! Generate a small WRF-like NetCDF sample under tests/data.
 
-use std::f64::consts::PI;
 use std::path::PathBuf;
+
+#[cfg(feature = "gen-netcdf")]
+use std::f64::consts::PI;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = std::env::args()
@@ -30,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "gen-netcdf")]
 fn write_netcdf(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    let mut file = netcdf::create(path)?;
+    let mut file = libnetcdf::create(path)?;
     let n_time = 8usize;
     let n_y = 24usize;
     let n_x = 32usize;

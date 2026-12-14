@@ -11,7 +11,9 @@ use data_processing::default_plot_selection;
 use format_api::{FormatRegistry, FormatResult};
 use format_demo::DemoReader;
 use format_grib::GribReader;
+#[cfg(feature = "hdf5")]
 use format_hdf5::Hdf5Reader;
+#[cfg(feature = "netcdf")]
 use format_netcdf::NetcdfReader;
 use plot_core::{PlotDocument, PlotKind};
 use serde::{Deserialize, Serialize};
@@ -44,7 +46,9 @@ impl AppSession {
     pub fn new() -> Self {
         let mut registry = FormatRegistry::new();
         registry.register(Arc::new(DemoReader::new()));
+        #[cfg(feature = "netcdf")]
         registry.register(Arc::new(NetcdfReader::new()));
+        #[cfg(feature = "hdf5")]
         registry.register(Arc::new(Hdf5Reader::new()));
         registry.register(Arc::new(GribReader::new()));
         Self {

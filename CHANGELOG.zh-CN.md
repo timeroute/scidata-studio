@@ -11,6 +11,8 @@
 
 ### 新增
 
+- 可选 Cargo feature：`netcdf` / `hdf5`（默认开启）；Demo 与 GRIB 始终可用
+- Windows / macOS 本地编译说明，以及 GitHub Actions CI（`ubuntu` / `macos` / `windows`，仅编译，暂不打版本）
 - 项目文档双语化：默认英文的 `README.md` / `CHANGELOG.md`，并提供中文对照版本
 
 ## [0.1.0] - 2026-12-14
