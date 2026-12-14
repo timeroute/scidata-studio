@@ -1,0 +1,30 @@
+# 更新日志
+
+[English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
+
+本文件记录 SciData Studio 的重要变更。
+
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+### 新增
+
+- 项目文档双语化：默认英文的 `README.md` / `CHANGELOG.md`，并提供中文对照版本
+
+## [0.1.0] - 2026-12-14
+
+### 新增
+
+- SciData Studio 桌面工作台初版（Rust + GPUI Kit）
+- 数据集浏览器、变量检查器、绘图工作区与维度切片
+- NetCDF / HDF5 / GRIB 以及内置 Demo WRF 格式适配器
+- CPU 绘图引擎：折线图与带色标的热力图
+- CSV 与绘图图像导出入口
+- 中英双语界面（默认跟随系统语言）
+- 日间 / 夜间主题（默认跟随系统外观，工具栏可循环切换）
+
+### 修复
+
+- 热力图色标锁定为整段时间序列的全局最小/最大值，保证各时次可比

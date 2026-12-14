@@ -1,0 +1,30 @@
+# Changelog
+
+[English](CHANGELOG.md) | [简体中文](CHANGELOG.zh-CN.md)
+
+All notable changes to SciData Studio are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts
+
+## [0.1.0] - 2026-12-14
+
+### Added
+
+- Initial SciData Studio desktop workspace (Rust + GPUI Kit)
+- Dataset browser, variable inspector, plot workspace, and dimension slicing
+- Format adapters for NetCDF, HDF5, GRIB, and built-in Demo WRF data
+- CPU plot engine: line charts and heatmaps with colorbars
+- CSV and plot-image export entry points
+- English / 简体中文 UI strings with system-locale default
+- Light / dark themes with system-appearance default and toolbar cycling
+
+### Fixed
+
+- Heatmap color scale locked to the full time-series min/max so time steps stay comparable

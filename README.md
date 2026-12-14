@@ -1,28 +1,30 @@
 # SciData Studio
 
-跨平台科学数据分析与可视化桌面软件。面向气象与地球科学场景，聚焦 **NetCDF / HDF5 / GRIB** 读取、多维切片，以及独立的科学绘图引擎（一维曲线、二维色彩图）。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-技术路线：**Rust + GPUI Kit + 独立 Plot Engine（CPU 渲染，预留 wgpu）**。
+Cross-platform desktop app for scientific data analysis and visualization. Built for weather and earth-science workflows: **NetCDF / HDF5 / GRIB** I/O, multidimensional slicing, and a standalone plot engine (1-D line charts and 2-D heatmaps).
 
-## 当前能力（第一版可用切片）
+Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu reserved).
 
-- 桌面工作台：数据集列表、变量浏览器、绘图工作区、属性/切片检查器、时间步切换
-- 中英双语界面、日间/夜间主题（默认跟随系统语言与外观）
-- 内置 WRF-like Demo 数据集（无需外部文件即可演示 T2 热力图与时间序列）
-- 格式适配器：`NetCDF`（libnetcdf）、`HDF5`（hdf5-metno）、`GRIB`（pure Rust `grib`）、`Demo`
-- 通用维度切片模型（固定索引 / 全轴 / 范围）
-- 一维折线与二维 Heatmap（含色标）
-- CSV / 图像导出入口
+## Features (first usable slice)
 
-不包含：地图底图、GIS、三维地球。
+- Desktop workbench: dataset list, variable browser, plot workspace, inspector / slice panel, time-step controls
+- Bilingual UI (English / 简体中文) and light / dark themes (default: follow system language and appearance)
+- Built-in WRF-like demo dataset (T2 heatmap and time series with no external files)
+- Format adapters: `NetCDF` (libnetcdf), `HDF5` (hdf5-metno), `GRIB` (pure Rust `grib`), `Demo`
+- Shared dimension-slice model (fixed index / full axis / range)
+- 1-D line plots and 2-D heatmaps with colorbars
+- CSV and image export entry points
 
-## 依赖
+Out of scope for now: map basemaps, GIS, 3-D globe.
+
+## Dependencies
 
 ### Rust
 
-- Rust **1.85+**（推荐 1.100，见 `rust-toolchain.toml`）
+- Rust **1.85+** (recommended 1.100; see `rust-toolchain.toml`)
 
-### 系统库（Linux 示例）
+### System libraries (Linux example)
 
 ```bash
 sudo apt-get install -y \
@@ -34,7 +36,7 @@ sudo apt-get install -y \
   libnetcdf-dev libhdf5-dev libeccodes-dev
 ```
 
-Ubuntu 的 HDF5 头文件在 `/usr/include/hdf5/serial`。构建前可设置：
+On Ubuntu, HDF5 headers live under `/usr/include/hdf5/serial`. Before building you can set:
 
 ```bash
 export HDF5_DIR=/tmp/hdf5-prefix
@@ -43,67 +45,71 @@ ln -sfn /usr/include/hdf5/serial/* "$HDF5_DIR/include/"
 ln -sfn /usr/lib/x86_64-linux-gnu/libhdf5_serial.so "$HDF5_DIR/lib/libhdf5.so"
 ```
 
-也可直接运行：
+Or simply:
 
 ```bash
 ./scripts/setup-hdf5-env.sh
 source scripts/env.sh
 ```
 
-## 运行
+## Run
 
 ```bash
-source scripts/env.sh   # HDF5 前缀 + 无 GPU 时的 lavapipe
+source scripts/env.sh   # HDF5 prefix + lavapipe when no GPU is available
 cargo run -p scidata-studio
 ```
 
-无独立 GPU 的 Linux 环境需安装 `mesa-vulkan-drivers`，`scripts/env.sh` 会自动指向 lavapipe ICD。
+On GPU-less Linux, install `mesa-vulkan-drivers`; `scripts/env.sh` points at the lavapipe ICD automatically.
 
-启动后会自动加载 Demo WRF 数据并绘制 `T2` 热力图。可：
+On launch the app loads the demo WRF dataset and draws a `T2` heatmap. You can:
 
-1. 在左侧选择变量
-2. 点击 **Heatmap** / **Line** 创建图表
-3. 用 **◀ Time / Time ▶** 切换时间步
-4. **Open…** 打开本地 `.nc` / `.h5` / `.grib2` 文件
-5. **Export** 导出 CSV 与绘图图像
+1. Select a variable on the left
+2. Click **Heatmap** / **Line** to create a plot
+3. Step time with **◀ Time / Time ▶**
+4. Use **Open…** for local `.nc` / `.h5` / `.grib2` files
+5. Use **Export** for CSV and plot images
 
-### 生成样例 NetCDF
+### Generate a sample NetCDF
 
 ```bash
 cargo run -p scidata-studio --bin scidata-gen-sample
-# 写出 tests/data/wrfout_demo.nc
+# writes tests/data/wrfout_demo.nc
 ```
 
-## 工程结构
+## Layout
 
 ```text
-apps/desktop          # GPUI Kit 桌面应用
+apps/desktop          # GPUI Kit desktop app
 crates/
-  app-core            # 会话、打开文件、绘图文档
-  data-core           # Dataset / Variable / Slice 模型
-  data-processing     # 切片与降采样
-  data-cache          # 切片缓存
-  format-*            # NetCDF / HDF5 / GRIB / Demo 适配器
-  plot-*              # 绘图核心、折线、热力图、交互状态
-  render-*            # 渲染抽象与 CPU framebuffer
-  ui-shell            # 应用壳常量
-resources/colormaps   # 色标资源
+  app-core            # session, open-file, plot documents
+  data-core           # Dataset / Variable / Slice models
+  data-processing     # slicing and downsampling
+  data-cache          # slice cache
+  format-*            # NetCDF / HDF5 / GRIB / Demo adapters
+  plot-*              # plot core, line, heatmap, interaction state
+  render-*            # render abstraction and CPU framebuffer
+  ui-shell            # branding, locale, theme preference
+resources/colormaps   # colormap assets
 ```
 
-## 测试
+## Tests
 
 ```bash
 source scripts/env.sh
 cargo test -p data-core -p data-processing -p plot-core
 ```
 
-## 后续方向
+## Roadmap
 
-- Dock 多面板布局持久化、多图表联动与动画播放
-- Contour / 统计图 / wgpu GPU 加速热力图
-- 工作区配置保存与可复现分析流程
-- Windows / macOS 安装包与更多真实 GRIB 网格语义
+- Persistent multi-panel dock layout, linked plots, animation playback
+- Contour / statistical plots / wgpu-accelerated heatmaps
+- Workspace save / reproducible analysis flows
+- Windows / macOS installers and richer GRIB grid semantics
 
-## 许可
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) ([简体中文](CHANGELOG.zh-CN.md)).
+
+## License
 
 Apache-2.0
