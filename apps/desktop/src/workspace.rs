@@ -961,6 +961,7 @@ fn workbench(
                         plot_epoch,
                         probe,
                         error,
+                        active_plot.map(|p| p.time_index).unwrap_or(0),
                         cx,
                     )
                     .into_any_element(),
@@ -1298,9 +1299,11 @@ fn visualize_pane(
     plot_epoch: String,
     probe: SharedString,
     error: SharedString,
+    time_index: usize,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let has_error = !error.is_empty();
+    let time_badge = format!("{} t={}", t("plot.time_label", locale), time_index);
     div()
         .flex()
         .flex_col()
@@ -1329,6 +1332,12 @@ fn visualize_pane(
                     Button::new("time-prev")
                         .label(t("action.time_prev", locale))
                         .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
+                )
+                .child(
+                    Label::new(time_badge)
+                        .text_xs()
+                        .font_family(SharedString::from("monospace"))
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(
                     Button::new("time-next")
@@ -1437,10 +1446,13 @@ fn inspector_rail(
         .map(|p| p.style.colormap.clone())
         .unwrap_or_else(|| "viridis".into());
     let current_kind = plot.map(|p| p.kind);
-    let free_axis = dims
-        .iter()
-        .find(|(_, s)| !s.reduces())
-        .map(|(n, _)| n.clone());
+    let free_axis = plot
+        .and_then(|p| p.x_dim.clone())
+        .or_else(|| {
+            dims.iter()
+                .find(|(_, s)| !s.reduces())
+                .map(|(n, _)| n.clone())
+        });
     let y_label = format!(
         "{} · {}",
         t("plot.y_axis", locale),

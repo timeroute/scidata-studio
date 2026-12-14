@@ -57,6 +57,8 @@ pub struct PlotDocument {
     pub y_axis: AxisSpec,
     pub style: PlotStyle,
     pub time_index: usize,
+    /// Remembered free axis for 1D plots so time stepping does not clear it.
+    pub x_dim: Option<String>,
     pub vmin: Option<f64>,
     pub vmax: Option<f64>,
 }
@@ -82,6 +84,7 @@ impl PlotDocument {
                 ..PlotStyle::default()
             },
             time_index: 0,
+            x_dim: None,
             vmin: None,
             vmax: None,
         }
@@ -94,19 +97,26 @@ impl PlotDocument {
         selection: DimensionSelection,
     ) -> Self {
         let variable = variable.into();
+        let x_dim = selection
+            .dims
+            .iter()
+            .find(|(_, sel)| !sel.reduces())
+            .map(|(name, _)| name.clone());
+        let x_label = x_dim.clone().unwrap_or_else(|| "Index".into());
         Self {
             id: id.into(),
             kind: PlotKind::Line,
             dataset_id: dataset_id.into(),
             variable: variable.clone(),
             selection,
-            x_axis: AxisSpec::auto("Index"),
+            x_axis: AxisSpec::auto(x_label),
             y_axis: AxisSpec::auto(variable.clone()),
             style: PlotStyle {
                 title: variable,
                 ..PlotStyle::default()
             },
             time_index: 0,
+            x_dim,
             vmin: None,
             vmax: None,
         }

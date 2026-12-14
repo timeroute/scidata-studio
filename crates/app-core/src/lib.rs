@@ -192,24 +192,43 @@ impl AppSession {
             .ok_or_else(|| anyhow!("variable {variable} missing"))?;
         let mut selection = default_plot_selection(&dataset_id.to_string(), &meta);
 
-        // For line/scatter of 2D+/3D fields, fix spatial dims to mid-points and keep time.
-        if matches!(kind, PlotKind::Line | PlotKind::Scatter) && meta.rank() >= 2 {
+        // For line/scatter: prefer a non-time dim as X so ◀▶ time stepping keeps working.
+        if matches!(kind, PlotKind::Line | PlotKind::Scatter) && meta.rank() >= 1 {
+            let preferred_x = meta
+                .dimensions
+                .iter()
+                .rev()
+                .find(|name| {
+                    let lower = name.to_ascii_lowercase();
+                    !(lower.contains("time") || lower == "t")
+                })
+                .cloned()
+                .or_else(|| meta.dimensions.last().cloned());
             for (name, sel) in selection.dims.iter_mut() {
                 let lower = name.to_ascii_lowercase();
-                if lower.contains("time") || lower == "t" {
+                let is_time = lower.contains("time") || lower == "t";
+                if preferred_x.as_deref() == Some(name.as_str()) {
                     *sel = DimSel::all();
+                } else if is_time {
+                    *sel = DimSel::index(0);
                 } else if let Some(dim) = ds.dimensions().iter().find(|d| d.name == *name) {
                     *sel = DimSel::index(dim.length / 2);
+                } else {
+                    *sel = DimSel::index(0);
                 }
             }
-            // Ensure result is 1D: if still >1 free dims, fix extras.
             while selection
                 .output_shape(&meta)
                 .map(|s| s.len())
                 .unwrap_or(0)
                 > 1
             {
-                if let Some((_, sel)) = selection.dims.iter_mut().find(|(_, s)| !s.reduces()) {
+                if let Some((name, sel)) = selection
+                    .dims
+                    .iter_mut()
+                    .find(|(n, s)| !s.reduces() && preferred_x.as_deref() != Some(n.as_str()))
+                {
+                    let _ = name;
                     *sel = DimSel::index(0);
                 } else {
                     break;
@@ -232,6 +251,17 @@ impl AppSession {
         };
         if kind == PlotKind::Scatter {
             doc.kind = PlotKind::Scatter;
+        }
+        if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
+            doc.x_dim = doc
+                .selection
+                .dims
+                .iter()
+                .find(|(_, sel)| !sel.reduces())
+                .map(|(name, _)| name.clone());
+            if let Some(ref x) = doc.x_dim {
+                doc.x_axis = plot_core::AxisSpec::auto(x.clone());
+            }
         }
         self.plots.push(doc);
         let idx = self.plots.len() - 1;
@@ -356,6 +386,7 @@ impl AppSession {
 
         let plot = &mut self.plots[plot_idx];
         plot.selection = selection;
+        plot.x_dim = Some(axis_dim.to_string());
         plot.x_axis = plot_core::AxisSpec::auto(axis_dim);
         plot.y_axis = plot_core::AxisSpec::auto(variable);
         if !matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
@@ -400,17 +431,56 @@ impl AppSession {
             .ok_or_else(|| anyhow!("dataset missing"))?
             .clone();
         let plot = &mut self.plots[plot_idx];
+        let x_dim = plot.x_dim.clone();
+        let index = {
+            let time_len = plot
+                .selection
+                .dims
+                .iter()
+                .find(|(name, _)| {
+                    let lower = name.to_ascii_lowercase();
+                    lower.contains("time") || lower == "t"
+                })
+                .and_then(|(name, _)| {
+                    ds.dimensions()
+                        .iter()
+                        .find(|d| d.name == *name)
+                        .map(|d| d.length)
+                })
+                .unwrap_or(1);
+            index.min(time_len.saturating_sub(1))
+        };
         plot.time_index = index;
         for (name, sel) in plot.selection.dims.iter_mut() {
             let lower = name.to_ascii_lowercase();
-            if lower.contains("time") || lower == "t" {
+            let is_time = lower.contains("time") || lower == "t";
+            if is_time {
+                // Never collapse the remembered X axis when it is Time.
+                if x_dim.as_deref() == Some(name.as_str()) {
+                    *sel = DimSel::all();
+                    continue;
+                }
                 let len = ds
                     .dimensions()
                     .iter()
                     .find(|d| d.name == *name)
                     .map(|d| d.length)
                     .unwrap_or(1);
-                *sel = data_core::DimSel::index(index.min(len.saturating_sub(1)));
+                *sel = DimSel::index(index.min(len.saturating_sub(1)));
+            }
+        }
+        // Keep the chosen X dimension free after time changes.
+        if let Some(ref x) = x_dim {
+            if let Some((_, sel)) = plot.selection.dims.iter_mut().find(|(n, _)| n == x) {
+                *sel = DimSel::all();
+            }
+            // Ensure only one free axis for 1D plots.
+            if matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
+                for (name, sel) in plot.selection.dims.iter_mut() {
+                    if name != x && !sel.reduces() {
+                        *sel = DimSel::index(0);
+                    }
+                }
             }
         }
         self.cache.invalidate_dataset(&dataset_id);
