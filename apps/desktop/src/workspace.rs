@@ -383,11 +383,23 @@ impl StudioApp {
     }
 
     fn seed_view_from_axes(&mut self, plot: &plot_core::PlotDocument, array: &DataArray) {
+        let pad = |lo: f64, hi: f64| -> (f64, f64) {
+            if (hi - lo).abs() < f64::EPSILON {
+                (lo - 1.0, hi + 1.0)
+            } else {
+                let pad = (hi - lo).abs() * 0.05;
+                (lo - pad, hi + pad)
+            }
+        };
+
+        let profile = matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) || array.rank() < 2;
         let (xmin, xmax) = match (plot.x_axis.min, plot.x_axis.max) {
             (Some(a), Some(b)) => (a, b),
             _ => array
                 .coordinates
-                .get(1)
+                .first()
+                .filter(|_| profile)
+                .or_else(|| array.coordinates.get(1))
                 .or_else(|| array.coordinates.first())
                 .and_then(|c| {
                     Some((
@@ -397,9 +409,10 @@ impl StudioApp {
                 })
                 .unwrap_or((0.0, 1.0)),
         };
-        let (ymin, ymax) = match plot.kind {
-            PlotKind::Line | PlotKind::Scatter => array.finite_minmax().unwrap_or((0.0, 1.0)),
-            PlotKind::Heatmap | PlotKind::Contour => match (plot.y_axis.min, plot.y_axis.max) {
+        let (ymin, ymax) = if profile {
+            array.finite_minmax().unwrap_or((0.0, 1.0))
+        } else {
+            match (plot.y_axis.min, plot.y_axis.max) {
                 (Some(a), Some(b)) => (a, b),
                 _ => array
                     .coordinates
@@ -411,8 +424,10 @@ impl StudioApp {
                         ))
                     })
                     .unwrap_or((0.0, 1.0)),
-            },
+            }
         };
+        let (xmin, xmax) = pad(xmin, xmax);
+        let (ymin, ymax) = pad(ymin, ymax);
         self.interaction.view = Some(ViewTransform::from_range(xmin, xmax, ymin, ymax));
     }
 
@@ -795,10 +810,39 @@ impl StudioApp {
     }
 
     fn step_time(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(plot) = self.session.active_plot() else {
+        let Some(plot) = self.session.active_plot().cloned() else {
             return;
         };
-        let next = (plot.time_index as isize + delta).max(0) as usize;
+        let ds_id = Uuid::parse_str(&plot.dataset_id).ok().map(DatasetId);
+        let time_len = ds_id
+            .and_then(|id| self.session.dataset(id))
+            .and_then(|ds| {
+                plot.selection
+                    .dims
+                    .iter()
+                    .find(|(n, _)| {
+                        let l = n.to_ascii_lowercase();
+                        l.contains("time") || l == "t"
+                    })
+                    .and_then(|(n, _)| {
+                        ds.dimensions()
+                            .iter()
+                            .find(|d| d.name == *n)
+                            .map(|d| d.length)
+                    })
+            })
+            .unwrap_or(1)
+            .max(1);
+        let next = {
+            let n = plot.time_index as isize + delta;
+            if n < 0 {
+                (time_len - 1) as isize
+            } else if n as usize >= time_len {
+                0
+            } else {
+                n
+            }
+        } as usize;
         if let Err(err) = self.session.set_time_index(next) {
             self.error = format!("{err:#}").into();
             cx.notify();
@@ -2401,7 +2445,7 @@ fn inspector_rail(
                         format!(
                             "{} · {} · t={} · {}",
                             p.kind.as_str(),
-                            p.variable,
+                            p.style.title,
                             p.time_index,
                             p.style.colormap
                         )
