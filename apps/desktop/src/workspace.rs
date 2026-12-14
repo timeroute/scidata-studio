@@ -7,6 +7,7 @@ use data_core::{DatasetId, DimSel, VariableMetadata};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
+    clipboard::Clipboard,
     input::{Input, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -1205,6 +1206,7 @@ fn inspect_pane(
                         (t("meta.path", locale), source),
                         (t("panel.variables", locale), n_vars.to_string()),
                     ],
+                    locale,
                     colors,
                     cx,
                 ))
@@ -1227,6 +1229,7 @@ fn inspect_pane(
                             (t("meta.scale", locale), format!("{:?}", v.scale_factor)),
                             (t("meta.offset", locale), format!("{:?}", v.add_offset)),
                         ],
+                        locale,
                         colors,
                         cx,
                     )
@@ -1240,9 +1243,19 @@ fn inspect_pane(
 fn meta_sheet(
     title: String,
     rows: Vec<(String, String)>,
+    locale: Locale,
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let all_text = rows
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sheet_id = title.clone();
+    let app = cx.entity();
+    let copied_status = t("status.copied", locale);
+
     div()
         .flex()
         .flex_col()
@@ -1254,24 +1267,46 @@ fn meta_sheet(
         .overflow_hidden()
         .child(
             div()
+                .flex()
+                .flex_row()
+                .items_center()
                 .px_4()
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.45))
                 .child(
-                    Label::new(title)
+                    Label::new(title.clone())
                         .text_sm()
                         .font_semibold()
                         .text_color(colors.accent_rgb()),
-                ),
+                )
+                .child(div().flex_1())
+                .child({
+                    let app = app.clone();
+                    let status = copied_status.clone();
+                    Clipboard::new(format!("copy-all-{sheet_id}"))
+                        .label(t("action.copy_all", locale))
+                        .tooltip(t("action.copy_all", locale))
+                        .value(all_text)
+                        .on_copied(move |_, _, cx| {
+                            app.update(cx, |this, cx| {
+                                this.session.set_status(status.clone());
+                                cx.notify();
+                            });
+                        })
+                }),
         )
         .children(rows.into_iter().enumerate().map(|(i, (k, v))| {
+            let copy_value = v.clone();
+            let row_id = format!("copy-row-{sheet_id}-{k}-{i}");
+            let app = app.clone();
+            let status = copied_status.clone();
             div()
                 .flex()
                 .flex_row()
-                .items_start()
-                .gap_4()
+                .items_center()
+                .gap_3()
                 .px_4()
                 .py_2()
                 .when(i % 2 == 1, |el| {
@@ -1288,6 +1323,17 @@ fn meta_sheet(
                         .text_sm()
                         .font_family(SharedString::from("monospace"))
                         .flex_1(),
+                )
+                .child(
+                    Clipboard::new(row_id)
+                        .value(copy_value)
+                        .tooltip(t("action.copy", locale))
+                        .on_copied(move |_, _, cx| {
+                            app.update(cx, |this, cx| {
+                                this.session.set_status(status.clone());
+                                cx.notify();
+                            });
+                        }),
                 )
         }))
 }
