@@ -7,7 +7,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow};
 use data_cache::SliceCache;
 use data_core::{DataArray, Dataset, DatasetId, DimSel, DimensionSelection, VariableMetadata};
-use data_processing::{MAX_DISPLAY_CELLS, apply_display_limit, default_plot_selection};
+use data_processing::{
+    ArrayStats, MAX_DISPLAY_CELLS, apply_display_limit, default_plot_selection, histogram,
+};
 use format_api::{FormatRegistry, FormatResult};
 use format_demo::DemoReader;
 use format_grib::GribReader;
@@ -15,10 +17,21 @@ use format_grib::GribReader;
 use format_hdf5::Hdf5Reader;
 #[cfg(feature = "netcdf")]
 use format_netcdf::NetcdfReader;
-use plot_core::{PlotDocument, PlotKind};
+use plot_core::{PlotDocument, PlotKind, sync_axes_from_array};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use uuid::Uuid;
+
+/// Serializable workspace (paths + plot configs). Live readers are reopened on restore.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceSnapshot {
+    pub version: u32,
+    pub files: Vec<PathBuf>,
+    pub selected_path: Option<PathBuf>,
+    pub selected_variable: Option<String>,
+    pub plots: Vec<PlotDocument>,
+    pub active_plot: Option<usize>,
+}
 
 #[derive(Clone)]
 struct OpenDataset {
@@ -88,6 +101,10 @@ impl AppSession {
         self.active_plot.and_then(|i| self.plots.get(i))
     }
 
+    pub fn active_plot_index(&self) -> Option<usize> {
+        self.active_plot
+    }
+
     pub fn active_plot_mut(&mut self) -> Option<&mut PlotDocument> {
         let i = self.active_plot?;
         self.plots.get_mut(i)
@@ -131,6 +148,14 @@ impl AppSession {
             },
         );
         Ok(id)
+    }
+
+    /// Open many files; returns successfully opened ids (skips failures).
+    pub fn open_paths(&mut self, paths: &[PathBuf]) -> Vec<(PathBuf, Result<DatasetId>)> {
+        paths
+            .iter()
+            .map(|p| (p.clone(), self.open_path(p)))
+            .collect()
     }
 
     pub fn close_dataset(&mut self, id: DatasetId) {
@@ -263,10 +288,64 @@ impl AppSession {
                 doc.x_axis = plot_core::AxisSpec::auto(x.clone());
             }
         }
+        // Seed axis units from a first slice when available.
+        if let Ok(array) = self.read_slice(dataset_id, variable, &doc.selection) {
+            sync_axes_from_array(&mut doc, &array);
+            if let Some(u) = array.units.clone() {
+                if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
+                    doc.y_axis = doc.y_axis.clone().with_units(u);
+                }
+            }
+        }
         self.plots.push(doc);
         let idx = self.plots.len() - 1;
         self.active_plot = Some(idx);
         self.status = format!("Created {} plot for {variable}", kind.as_str());
+        Ok(idx)
+    }
+
+    /// Heatmap of wind speed √(u²+v²) from two same-shaped components.
+    pub fn create_vector_speed_plot(
+        &mut self,
+        dataset_id: DatasetId,
+        u_var: &str,
+        v_var: &str,
+    ) -> Result<usize> {
+        let ds = self
+            .dataset(dataset_id)
+            .ok_or_else(|| anyhow!("dataset missing"))?
+            .clone();
+        let u_meta = ds
+            .variable(u_var)
+            .cloned()
+            .ok_or_else(|| anyhow!("variable {u_var} missing"))?;
+        let v_meta = ds
+            .variable(v_var)
+            .cloned()
+            .ok_or_else(|| anyhow!("variable {v_var} missing"))?;
+        if u_meta.shape != v_meta.shape {
+            return Err(anyhow!("u/v shapes differ"));
+        }
+        let mut selection = default_plot_selection(&dataset_id.to_string(), &u_meta);
+        apply_display_limit(&mut selection, &u_meta, MAX_DISPLAY_CELLS);
+        let speed = self.compute_vector_speed(dataset_id, u_var, v_var, &selection)?;
+        let mut doc = PlotDocument::new_heatmap(
+            Uuid::new_v4().to_string(),
+            dataset_id.to_string(),
+            u_var,
+            selection,
+        );
+        doc.style.title = format!("speed({u_var},{v_var})");
+        doc.style.colormap = "plasma".into();
+        sync_axes_from_array(&mut doc, &speed);
+        if let Some((lo, hi)) = speed.finite_minmax() {
+            doc.vmin = Some(lo);
+            doc.vmax = Some(hi);
+        }
+        self.plots.push(doc);
+        let idx = self.plots.len() - 1;
+        self.active_plot = Some(idx);
+        self.status = format!("Created vector-speed plot for {u_var}/{v_var}");
         Ok(idx)
     }
 
@@ -417,6 +496,212 @@ impl AppSession {
         Ok(())
     }
 
+    pub fn set_dim_range(
+        &mut self,
+        dim: &str,
+        start: usize,
+        end: usize,
+        stride: usize,
+    ) -> Result<()> {
+        let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        let dataset_id = self.plots[plot_idx].dataset_id.clone();
+        let ds_id = DatasetId(
+            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
+        );
+        let len = self
+            .dataset(ds_id)
+            .and_then(|ds| ds.dimensions().iter().find(|d| d.name == dim).map(|d| d.length))
+            .unwrap_or(1);
+        let start = start.min(len.saturating_sub(1));
+        let end = end.clamp(start + 1, len);
+        let plot = &mut self.plots[plot_idx];
+        plot.selection.set_range(dim, start, end, stride.max(1));
+        self.cache.invalidate_dataset(&dataset_id);
+        Ok(())
+    }
+
+    pub fn cycle_dim_mode(&mut self, dim: &str) -> Result<()> {
+        let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        let dataset_id = self.plots[plot_idx].dataset_id.clone();
+        let ds_id = DatasetId(
+            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
+        );
+        let len = self
+            .dataset(ds_id)
+            .and_then(|ds| ds.dimensions().iter().find(|d| d.name == dim).map(|d| d.length))
+            .unwrap_or(1);
+        let plot = &mut self.plots[plot_idx];
+        plot.selection.cycle_mode(dim, len);
+        self.cache.invalidate_dataset(&dataset_id);
+        Ok(())
+    }
+
+    pub fn array_stats(
+        &self,
+        dataset_id: DatasetId,
+        variable: &str,
+        selection: &DimensionSelection,
+    ) -> Option<ArrayStats> {
+        let array = self.read_slice(dataset_id, variable, selection).ok()?;
+        ArrayStats::from_array(&array)
+    }
+
+    pub fn array_histogram(
+        &self,
+        dataset_id: DatasetId,
+        variable: &str,
+        selection: &DimensionSelection,
+        bins: usize,
+    ) -> Option<(f64, f64, Vec<usize>)> {
+        let array = self.read_slice(dataset_id, variable, selection).ok()?;
+        histogram(&array, bins)
+    }
+
+    pub fn to_snapshot(
+        &self,
+        selected_path: Option<PathBuf>,
+        selected_variable: Option<String>,
+    ) -> WorkspaceSnapshot {
+        WorkspaceSnapshot {
+            version: 1,
+            files: self
+                .datasets
+                .values()
+                .map(|d| d.dataset.source.clone())
+                .collect(),
+            selected_path,
+            selected_variable,
+            plots: self.plots.clone(),
+            active_plot: self.active_plot,
+        }
+    }
+
+    pub fn save_workspace(
+        &self,
+        path: &Path,
+        selected_path: Option<PathBuf>,
+        selected_variable: Option<String>,
+    ) -> Result<()> {
+        let snap = self.to_snapshot(selected_path, selected_variable);
+        let json = serde_json::to_string_pretty(&snap)?;
+        std::fs::write(path, json)?;
+        Ok(())
+    }
+
+    /// Restore files and plot documents. Returns selected dataset id if resolved.
+    pub fn restore_workspace(
+        &mut self,
+        snap: WorkspaceSnapshot,
+    ) -> Result<(Option<DatasetId>, Option<String>)> {
+        self.datasets.clear();
+        self.plots.clear();
+        self.active_plot = None;
+        self.cache.clear();
+
+        let mut path_to_id = HashMap::<PathBuf, DatasetId>::new();
+        for path in &snap.files {
+            match self.open_path(path) {
+                Ok(id) => {
+                    path_to_id.insert(path.clone(), id);
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, path = %path.display(), "skip restore file");
+                }
+            }
+        }
+
+        // Remap plot dataset ids from old UUIDs to freshly opened ones by source path order.
+        let old_ids: Vec<String> = snap
+            .plots
+            .iter()
+            .map(|p| p.dataset_id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let opened: Vec<DatasetId> = path_to_id.values().copied().collect();
+
+        for mut plot in snap.plots {
+            if let Some(pos) = old_ids.iter().position(|id| id == &plot.dataset_id) {
+                if let Some(new_id) = opened.get(pos) {
+                    plot.dataset_id = new_id.to_string();
+                }
+            } else if let Some(first) = opened.first() {
+                plot.dataset_id = first.to_string();
+            }
+            self.plots.push(plot);
+        }
+        if let Some(i) = snap.active_plot {
+            if i < self.plots.len() {
+                self.active_plot = Some(i);
+            }
+        } else if !self.plots.is_empty() {
+            self.active_plot = Some(0);
+        }
+
+        let selected = snap
+            .selected_path
+            .as_ref()
+            .and_then(|p| path_to_id.get(p).copied())
+            .or_else(|| opened.first().copied());
+        self.status = format!("Restored workspace ({} file(s))", path_to_id.len());
+        Ok((selected, snap.selected_variable))
+    }
+
+    pub fn load_workspace_file(&mut self, path: &Path) -> Result<(Option<DatasetId>, Option<String>)> {
+        let text = std::fs::read_to_string(path)?;
+        let snap: WorkspaceSnapshot = serde_json::from_str(&text)?;
+        self.restore_workspace(snap)
+    }
+
+    /// Resolve array for a plot, including derived vector-speed titles `speed(U,V)`.
+    pub fn load_plot_array(&self, plot: &PlotDocument) -> FormatResult<DataArray> {
+        let ds_id = DatasetId(
+            Uuid::parse_str(&plot.dataset_id)
+                .map_err(|e| format_api::FormatError::Message(e.to_string()))?,
+        );
+        if let Some((u, v)) = parse_speed_title(&plot.style.title) {
+            return self.compute_vector_speed(ds_id, &u, &v, &plot.selection);
+        }
+        if let Some(cached) = self
+            .cache
+            .get(&plot.dataset_id, &plot.style.title, &plot.selection)
+        {
+            return Ok((*cached).clone());
+        }
+        self.read_slice(ds_id, &plot.variable, &plot.selection)
+    }
+
+    pub fn compute_vector_speed(
+        &self,
+        dataset_id: DatasetId,
+        u_var: &str,
+        v_var: &str,
+        selection: &DimensionSelection,
+    ) -> FormatResult<DataArray> {
+        let mut u = self.read_slice(dataset_id, u_var, selection)?;
+        let v = self.read_slice(dataset_id, v_var, selection)?;
+        if u.values.len() != v.values.len() {
+            return Err(format_api::FormatError::Message(
+                "u/v lengths differ".into(),
+            ));
+        }
+        for i in 0..u.values.len() {
+            let a = u.values[i];
+            let b = v.values[i];
+            if u.mask.is_valid(i) && v.mask.is_valid(i) && a.is_finite() && b.is_finite() {
+                u.values[i] = (a * a + b * b).sqrt();
+            } else {
+                u.values[i] = f64::NAN;
+                if i < u.mask.valid.len() {
+                    u.mask.valid[i] = false;
+                }
+            }
+        }
+        u.variable = format!("speed({u_var},{v_var})");
+        u.units = Some("m/s".into());
+        Ok(u)
+    }
+
     pub fn set_time_index(&mut self, index: usize) -> Result<()> {
         let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
         let dataset_id = {
@@ -489,8 +774,41 @@ impl AppSession {
 
     pub fn export_csv(&self, array: &DataArray, path: &Path) -> Result<()> {
         let mut out = String::from("index,value,valid\n");
-        for (i, v) in array.values.iter().enumerate() {
-            out.push_str(&format!("{},{},{}\n", i, v, array.mask.is_valid(i)));
+        if array.rank() == 1 {
+            let xs = array
+                .coordinates
+                .first()
+                .map(|c| c.values.as_slice())
+                .unwrap_or(&[]);
+            out = String::from("x,value,valid\n");
+            for (i, v) in array.values.iter().enumerate() {
+                let x = xs.get(i).copied().unwrap_or(i as f64);
+                out.push_str(&format!("{},{},{}\n", x, v, array.mask.is_valid(i)));
+            }
+        } else if let Some((ny, nx, _)) = array.as_2d() {
+            out = String::from("row,col,y,x,value,valid\n");
+            let ys = array.coordinates.first().map(|c| c.values.as_slice());
+            let xs = array.coordinates.get(1).map(|c| c.values.as_slice());
+            for j in 0..ny {
+                for i in 0..nx {
+                    let idx = j * nx + i;
+                    let y = ys.and_then(|a| a.get(j)).copied().unwrap_or(j as f64);
+                    let x = xs.and_then(|a| a.get(i)).copied().unwrap_or(i as f64);
+                    out.push_str(&format!(
+                        "{},{},{},{},{},{}\n",
+                        j,
+                        i,
+                        y,
+                        x,
+                        array.values[idx],
+                        array.mask.is_valid(idx)
+                    ));
+                }
+            }
+        } else {
+            for (i, v) in array.values.iter().enumerate() {
+                out.push_str(&format!("{},{},{}\n", i, v, array.mask.is_valid(i)));
+            }
         }
         std::fs::write(path, out)?;
         Ok(())
@@ -501,6 +819,17 @@ impl AppSession {
     }
 }
 
+fn parse_speed_title(title: &str) -> Option<(String, String)> {
+    let rest = title.strip_prefix("speed(")?.strip_suffix(')')?;
+    let mut parts = rest.split(',');
+    let u = parts.next()?.trim();
+    let v = parts.next()?.trim();
+    if u.is_empty() || v.is_empty() {
+        return None;
+    }
+    Some((u.to_string(), v.to_string()))
+}
+
 impl Default for AppSession {
     fn default() -> Self {
         Self::new()
@@ -508,27 +837,19 @@ impl Default for AppSession {
 }
 
 fn image_write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
-    // Minimal uncompressed PNG writer avoided; use a tiny dependency-free approach via `png` if
-    // available. For the first slice, write a PPM which always works, plus rename note.
-    if path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("ppm"))
-        || true
-    {
-        let ppm_path = path.with_extension("ppm");
-        let mut body = format!("P6\n{width} {height}\n255\n").into_bytes();
-        for chunk in rgba.chunks(4) {
-            if chunk.len() == 4 {
-                body.extend_from_slice(&chunk[..3]);
-            }
+    // Prefer real PNG via the `image` crate when linked by the desktop binary's call path.
+    // Fallback: PPM sibling + copy so export never hard-fails in headless CI.
+    let ppm_path = path.with_extension("ppm");
+    let mut body = format!("P6\n{width} {height}\n255\n").into_bytes();
+    for chunk in rgba.chunks(4) {
+        if chunk.len() == 4 {
+            body.extend_from_slice(&chunk[..3]);
         }
-        std::fs::write(&ppm_path, body)?;
-        if path.extension().and_then(|e| e.to_str()) != Some("ppm") {
-            // Also keep requested path as PPM bytes when png crate is absent.
-            std::fs::copy(&ppm_path, path)?;
-        }
-        return Ok(());
     }
-    Err(anyhow!("unsupported export"))
+    std::fs::write(&ppm_path, &body)?;
+    // Always also write the requested path (desktop may overwrite with real PNG).
+    if path.extension().and_then(|e| e.to_str()) != Some("ppm") {
+        std::fs::write(path, &body)?;
+    }
+    Ok(())
 }

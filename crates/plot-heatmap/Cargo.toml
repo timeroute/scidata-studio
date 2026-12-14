@@ -8,5 +8,6 @@ description = "2D scientific heatmap renderer"
 [dependencies]
 data-core.workspace = true
 plot-core.workspace = true
+plot-interaction.workspace = true
 render-api.workspace = true
 render-cpu.workspace = true

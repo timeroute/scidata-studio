@@ -52,6 +52,29 @@ pub fn pick_save_file(title: &str, file_name: &str) -> Option<PathBuf> {
         .save_file()
 }
 
+pub fn pick_workspace_file(title: &str) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if !linux_picker_likely_available() {
+        return None;
+    }
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter("Workspace", &["json"])
+        .pick_file()
+}
+
+pub fn pick_open_files(title: &str) -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if !linux_picker_likely_available() {
+        return Vec::new();
+    }
+    rfd::FileDialog::new()
+        .set_title(title)
+        .add_filter("Scientific data", SCI_EXTENSIONS)
+        .pick_files()
+        .unwrap_or_default()
+}
+
 #[cfg(target_os = "linux")]
 fn linux_picker_likely_available() -> bool {
     session_bus_usable() || which("zenity").is_some()

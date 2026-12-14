@@ -201,6 +201,33 @@ impl DimensionSelection {
             *sel = DimSel::all();
         }
     }
+
+    pub fn set_range(&mut self, dim: &str, start: usize, end: usize, stride: usize) {
+        if let Some((_, sel)) = self.dims.iter_mut().find(|(n, _)| n == dim) {
+            let stride = stride.max(1);
+            let end = end.max(start.saturating_add(1));
+            *sel = DimSel::Range { start, end, stride };
+        }
+    }
+
+    pub fn set_sel(&mut self, dim: &str, next: DimSel) {
+        if let Some((_, sel)) = self.dims.iter_mut().find(|(n, _)| n == dim) {
+            *sel = next;
+        }
+    }
+
+    /// Cycle All → Index(0) → Range(0..len) → All for interactive editors.
+    pub fn cycle_mode(&mut self, dim: &str, dim_len: usize) {
+        let Some((_, sel)) = self.dims.iter_mut().find(|(n, _)| n == dim) else {
+            return;
+        };
+        let len = dim_len.max(1);
+        *sel = match sel {
+            DimSel::All { .. } => DimSel::index(0),
+            DimSel::Index(_) => DimSel::range(0, len),
+            DimSel::Range { .. } => DimSel::all(),
+        };
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

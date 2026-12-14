@@ -9,5 +9,6 @@ description = "1D scientific line plot renderer"
 data-core.workspace = true
 data-processing.workspace = true
 plot-core.workspace = true
+plot-interaction.workspace = true
 render-api.workspace = true
 render-cpu.workspace = true

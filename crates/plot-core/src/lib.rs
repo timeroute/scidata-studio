@@ -2,10 +2,12 @@
 
 mod axis;
 mod colormap;
+mod coords;
 mod document;
 
 pub use axis::{AxisSpec, Tick, build_ticks};
 pub use colormap::{CURATED_COLORMAPS, ColorStop, Colormap};
+pub use coords::{packing_legend, sync_axes_from_array};
 pub use document::{PlotDocument, PlotKind, PlotStyle};
 
 use render_api::Rgba;

@@ -18,11 +18,13 @@ path = "src/bin/gen_sample.rs"
 anyhow.workspace = true
 app-core.workspace = true
 data-core.workspace = true
+data-processing.workspace = true
 format-demo.workspace = true
 gpui-kit.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 plot-core.workspace = true
 plot-heatmap.workspace = true
+plot-interaction.workspace = true
 plot-line.workspace = true
 render-api.workspace = true
 render-cpu.workspace = true

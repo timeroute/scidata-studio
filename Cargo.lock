@@ -5829,6 +5829,7 @@ version = "0.1.0"
 dependencies = [
  "data-core",
  "plot-core",
+ "plot-interaction",
  "render-api",
  "render-cpu",
 ]
@@ -5847,6 +5848,7 @@ dependencies = [
  "data-core",
  "data-processing",
  "plot-core",
+ "plot-interaction",
  "render-api",
  "render-cpu",
 ]
@@ -6732,12 +6734,14 @@ dependencies = [
  "anyhow",
  "app-core",
  "data-core",
+ "data-processing",
  "format-demo",
  "gpui-kit",
  "image",
  "netcdf",
  "plot-core",
  "plot-heatmap",
+ "plot-interaction",
  "plot-line",
  "render-api",
  "render-cpu",

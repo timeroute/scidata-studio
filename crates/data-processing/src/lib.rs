@@ -231,6 +231,65 @@ pub fn array_from_packed_slice(
     ))
 }
 
+/// Summary statistics over finite, valid samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArrayStats {
+    pub count: usize,
+    pub finite: usize,
+    pub nan_or_masked: usize,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+}
+
+impl ArrayStats {
+    pub fn from_array(array: &DataArray) -> Option<Self> {
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        let mut sum = 0.0;
+        let mut finite = 0usize;
+        let mut nan_or_masked = 0usize;
+        for (i, &v) in array.values.iter().enumerate() {
+            if !array.mask.is_valid(i) || !v.is_finite() {
+                nan_or_masked += 1;
+                continue;
+            }
+            finite += 1;
+            min = min.min(v);
+            max = max.max(v);
+            sum += v;
+        }
+        if finite == 0 {
+            return None;
+        }
+        Some(Self {
+            count: array.values.len(),
+            finite,
+            nan_or_masked,
+            min,
+            max,
+            mean: sum / finite as f64,
+        })
+    }
+}
+
+/// Equal-width histogram over finite valid samples.
+pub fn histogram(array: &DataArray, bins: usize) -> Option<(f64, f64, Vec<usize>)> {
+    let bins = bins.clamp(4, 128);
+    let stats = ArrayStats::from_array(array)?;
+    let span = (stats.max - stats.min).abs().max(f64::EPSILON);
+    let mut counts = vec![0usize; bins];
+    for (i, &v) in array.values.iter().enumerate() {
+        if !array.mask.is_valid(i) || !v.is_finite() {
+            continue;
+        }
+        let t = ((v - stats.min) / span * bins as f64).floor() as usize;
+        let idx = t.min(bins - 1);
+        counts[idx] += 1;
+    }
+    Some((stats.min, stats.max, counts))
+}
+
 /// Downsample a 1D series for plotting.
 pub fn downsample_1d(values: &[f64], max_points: usize) -> Vec<(usize, f64)> {
     if values.len() <= max_points || max_points == 0 {

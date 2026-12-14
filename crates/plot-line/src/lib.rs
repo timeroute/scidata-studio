@@ -3,13 +3,31 @@
 use data_core::DataArray;
 use data_processing::downsample_1d;
 use plot_core::{PlotDocument, PlotInsets, PlotKind, build_ticks};
+use plot_interaction::ViewTransform;
 use render_api::{PlotRenderer, Rgba};
 use render_cpu::CpuRenderer;
 
 pub struct LinePlot;
 
+#[derive(Debug, Clone, Copy)]
+pub struct LineProbe {
+    pub index: usize,
+    pub x: f64,
+    pub value: f64,
+}
+
 impl LinePlot {
     pub fn render(doc: &PlotDocument, data: &DataArray, width: u32, height: u32) -> CpuRenderer {
+        Self::render_with_view(doc, data, width, height, None)
+    }
+
+    pub fn render_with_view(
+        doc: &PlotDocument,
+        data: &DataArray,
+        width: u32,
+        height: u32,
+        view: Option<&ViewTransform>,
+    ) -> CpuRenderer {
         let mut renderer = CpuRenderer::new(width, height);
         let bg = Rgba::new(
             doc.style.background[0],
@@ -37,15 +55,7 @@ impl LinePlot {
             return renderer;
         }
 
-        let xs: Vec<f64> = if let Some(c) = data.coordinates.first() {
-            if c.values.len() == series.len() {
-                c.values.clone()
-            } else {
-                (0..series.len()).map(|i| i as f64).collect()
-            }
-        } else {
-            (0..series.len()).map(|i| i as f64).collect()
-        };
+        let xs = x_values(doc, data, series.len());
 
         let (ymin, ymax) = series
             .iter()
@@ -62,9 +72,13 @@ impl LinePlot {
             .fold((xs[0], xs[0]), |(a, b), v| (a.min(v), b.max(v)));
         let (xmin, xmax) = doc.x_axis.resolve_range(xmin, xmax);
         let (ymin, ymax) = doc.y_axis.resolve_range(ymin, ymax);
+        let (xmin, xmax, ymin, ymax) = if let Some(v) = view {
+            (v.x_min, v.x_max, v.y_min, v.y_max)
+        } else {
+            (xmin, xmax, ymin, ymax)
+        };
 
         let fb = renderer.framebuffer_mut();
-        // Plot frame
         fb.fill_rect(
             plot_x0 as i32,
             plot_y0 as i32,
@@ -126,7 +140,6 @@ impl LinePlot {
             prev = Some(p);
         }
 
-        // Frame border
         let border = Rgba::rgb(90, 100, 115);
         fb.line(
             plot_x0 as i32,
@@ -159,4 +172,51 @@ impl LinePlot {
 
         renderer
     }
+
+    pub fn probe(doc: &PlotDocument, data: &DataArray, u: f32) -> Option<LineProbe> {
+        let series: Vec<f64> = if let Some(vals) = data.as_1d() {
+            vals.to_vec()
+        } else {
+            data.values.clone()
+        };
+        if series.is_empty() {
+            return None;
+        }
+        let xs = x_values(doc, data, series.len());
+        let (xmin, xmax) = xs
+            .iter()
+            .copied()
+            .fold((xs[0], xs[0]), |(a, b), v| (a.min(v), b.max(v)));
+        let (xmin, xmax) = doc.x_axis.resolve_range(xmin, xmax);
+        let target = xmin + (xmax - xmin) * u.clamp(0.0, 1.0) as f64;
+        let mut best = 0usize;
+        let mut best_d = f64::INFINITY;
+        for (i, &x) in xs.iter().enumerate() {
+            let d = (x - target).abs();
+            if d < best_d {
+                best_d = d;
+                best = i;
+            }
+        }
+        let value = data.value_at(best)?;
+        Some(LineProbe {
+            index: best,
+            x: xs[best],
+            value,
+        })
+    }
+}
+
+fn x_values(doc: &PlotDocument, data: &DataArray, len: usize) -> Vec<f64> {
+    let coord = doc
+        .x_dim
+        .as_ref()
+        .and_then(|name| data.coordinates.iter().find(|c| &c.name == name))
+        .or_else(|| data.coordinates.first());
+    if let Some(c) = coord {
+        if c.values.len() == len {
+            return c.values.clone();
+        }
+    }
+    (0..len).map(|i| i as f64).collect()
 }
