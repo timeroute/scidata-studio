@@ -80,7 +80,7 @@ source scripts/env.sh   # Linux：HDF5 前缀 + lavapipe + 按需会话 D-Bus
 cargo run -p scidata-studio
 ```
 
-无独立 GPU 的 Linux 下，`scripts/env.sh` 会自动指向 lavapipe ICD。Linux 原生文件对话框需要安装 `zenity`（或 xdg-desktop-portal）；也可拖放文件，或使用 **输入路径**。
+无独立 GPU 的 Linux 下，`scripts/env.sh` 会自动指向 lavapipe ICD。文件对话框通过 `rfd` 调用系统原生接口（Windows / macOS 原生框；Linux 为 `xdg-desktop-portal`）。若系统选择器不可用，可用拖放或 **输入路径**。
 
 窗口默认空白。典型流程：
 
@@ -89,7 +89,7 @@ cargo run -p scidata-studio
 3. 需要可视化时再点 **热力图** / **曲线**（进入 **绘图** 页）
 4. 有图表后可用 **◀ 时次 / 时次 ▶** 切换时间步
 5. **设置** 中可改语言、主题，并查看版本信息
-6. **导出** CSV 与绘图图像
+6. 用 **导出 ▾** 分别保存 CSV 或绘图 PNG
 
 ### 生成样例 NetCDF
 

@@ -80,7 +80,7 @@ source scripts/env.sh   # Linux: HDF5 prefix + lavapipe + session D-Bus when nee
 cargo run -p scidata-studio
 ```
 
-On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. For native file dialogs on Linux, install `zenity` (or xdg-desktop-portal); the app also accepts drag-and-drop and an **Enter path** dialog.
+On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. File dialogs use OS natives via `rfd` (Windows / macOS dialogs; Linux `xdg-desktop-portal`). If the system picker is missing, use drag-and-drop or **Enter path**.
 
 The window starts empty. Typical flow:
 
@@ -89,7 +89,7 @@ The window starts empty. Typical flow:
 3. Click **Heatmap** / **Line** only when you want a plot (**Plot** tab)
 4. Step time with **◀ Time / Time ▶** when a plot exists
 5. Use **Settings** for language, theme, and version info
-6. Use **Export** for CSV and plot images
+6. Use **Export ▾** to save CSV or a plot PNG
 
 ### Generate a sample NetCDF
 

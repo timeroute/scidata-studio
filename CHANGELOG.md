@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows / macOS local build notes and GitHub Actions CI (`ubuntu` / `macos` / `windows`, compile only — no versioned releases yet)
 - Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts
 - File drag-and-drop import; **Enter path** dialog when the system picker is unavailable
-- Linux open/save via zenity first, with session D-Bus setup in `scripts/env.sh`
+- Open/save via `rfd` (OS native / xdg-desktop-portal); `scripts/env.sh` can start a session D-Bus for portal on VMs
 
 ### Changed
 
@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Open file no longer fails silently on Linux VMs without xdg-desktop-portal / zenity
+- Open file falls back to Enter path when Linux has no portal/zenity backend
+- Export is a dropdown: choose CSV or PNG; each opens one save dialog
 
 ## [0.1.0] - 2026-12-14
 

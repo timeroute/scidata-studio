@@ -8,8 +8,8 @@ if [[ -f /usr/share/vulkan/icd.d/lvp_icd.json ]]; then
 fi
 export LIBGL_ALWAYS_SOFTWARE="${LIBGL_ALWAYS_SOFTWARE:-1}"
 
-# Session D-Bus for xdg-desktop-portal file dialogs (rfd). Zenity is the
-# fallback when the portal bus is missing — install `zenity` on minimal VMs.
+# Session D-Bus helps xdg-desktop-portal (rfd's Linux file dialogs) on VMs /
+# minimal desktops. Real desktop sessions usually already have this.
 if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
   export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 fi

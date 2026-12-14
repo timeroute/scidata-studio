@@ -1,12 +1,13 @@
-//! Native file pickers with Linux fallbacks for headless / VM desktops.
+//! Cross-platform file dialogs via [`rfd`].
 //!
-//! `rfd` on Linux prefers xdg-desktop-portal (needs a session D-Bus). When the
-//! portal is unavailable it falls back to zenity; if zenity is also missing the
-//! call returns `None` with only a log line — indistinguishable from cancel.
-//! This module tries zenity first on Linux so failures are explicit, then rfd.
+//! - Windows / macOS: OS native dialogs
+//! - Linux: `xdg-desktop-portal` (rfd default); rfd itself may fall back to
+//!   zenity — this crate does not spawn zenity
+//!
+//! When Linux looks to have neither a session bus nor zenity on `PATH`, open
+//! returns [`PickOutcome::Unavailable`] so the UI can offer Enter path / drop.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickOutcome {
@@ -22,49 +23,27 @@ const SCI_EXTENSIONS: &[&str] = &["nc", "nc4", "h5", "hdf5", "grib", "grb", "gri
 
 pub fn pick_open_file(title: &str) -> PickOutcome {
     #[cfg(target_os = "linux")]
-    {
-        match zenity_open(title) {
-            Zenity::Ok(path) => return PickOutcome::Path(path),
-            Zenity::Cancelled => return PickOutcome::Cancelled,
-            Zenity::Missing => {}
-            Zenity::Failed(msg) => {
-                tracing::warn!(%msg, "zenity open failed; trying rfd");
-            }
-        }
+    if !linux_picker_likely_available() {
+        return PickOutcome::Unavailable(
+            "No file dialog backend (need xdg-desktop-portal or zenity)",
+        );
     }
 
-    let path = rfd::FileDialog::new()
+    match rfd::FileDialog::new()
         .set_title(title)
         .add_filter("Scientific data", SCI_EXTENSIONS)
-        .pick_file();
-
-    match path {
+        .pick_file()
+    {
         Some(path) => PickOutcome::Path(path),
-        None => {
-            // On Linux we only reach rfd when zenity was missing/broken. A bare
-            // `None` is usually a silent portal failure — surface the path dialog.
-            #[cfg(target_os = "linux")]
-            {
-                return PickOutcome::Unavailable(
-                    "No file dialog backend (install zenity or xdg-desktop-portal)",
-                );
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                PickOutcome::Cancelled
-            }
-        }
+        None => PickOutcome::Cancelled,
     }
 }
 
 pub fn pick_save_file(title: &str, file_name: &str) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
-    {
-        match zenity_save(title, file_name) {
-            Zenity::Ok(path) => return Some(path),
-            Zenity::Cancelled => return None,
-            Zenity::Missing | Zenity::Failed(_) => {}
-        }
+    if !linux_picker_likely_available() {
+        tracing::warn!("save dialog unavailable: no portal bus or zenity");
+        return None;
     }
 
     rfd::FileDialog::new()
@@ -74,79 +53,27 @@ pub fn pick_save_file(title: &str, file_name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-enum Zenity {
-    Ok(PathBuf),
-    Cancelled,
-    Missing,
-    Failed(String),
+fn linux_picker_likely_available() -> bool {
+    session_bus_usable() || which("zenity").is_some()
 }
 
 #[cfg(target_os = "linux")]
-fn zenity_open(title: &str) -> Zenity {
-    if which("zenity").is_none() {
-        return Zenity::Missing;
-    }
-    let mut cmd = Command::new("zenity");
-    cmd.args([
-        "--file-selection",
-        "--title",
-        title,
-        "--file-filter",
-        "Scientific data (*.nc *.nc4 *.h5 *.hdf5 *.grib *.grb *.grib2 *.grb2) | *.nc *.nc4 *.h5 *.hdf5 *.grib *.grb *.grib2 *.grb2",
-        "--file-filter",
-        "All files | *",
-    ]);
-    run_zenity(cmd)
-}
-
-#[cfg(target_os = "linux")]
-fn zenity_save(title: &str, file_name: &str) -> Zenity {
-    if which("zenity").is_none() {
-        return Zenity::Missing;
-    }
-    let mut cmd = Command::new("zenity");
-    cmd.args([
-        "--file-selection",
-        "--save",
-        "--confirm-overwrite",
-        "--title",
-        title,
-        "--filename",
-        file_name,
-    ]);
-    run_zenity(cmd)
-}
-
-#[cfg(target_os = "linux")]
-fn run_zenity(mut cmd: Command) -> Zenity {
-    match cmd.output() {
-        Ok(out) => {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if text.is_empty() {
-                    Zenity::Cancelled
-                } else {
-                    Zenity::Ok(PathBuf::from(text))
-                }
-            } else if out.status.code() == Some(1) {
-                Zenity::Cancelled
-            } else {
-                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                Zenity::Failed(if err.is_empty() {
-                    format!("zenity exited {:?}", out.status.code())
-                } else {
-                    err
-                })
-            }
+fn session_bus_usable() -> bool {
+    if let Ok(addr) = std::env::var("DBUS_SESSION_BUS_ADDRESS") {
+        if let Some(path) = unix_path_from_dbus_addr(&addr) {
+            return Path::new(path).exists();
         }
-        Err(err) => {
-            if err.kind() == std::io::ErrorKind::NotFound {
-                Zenity::Missing
-            } else {
-                Zenity::Failed(err.to_string())
-            }
-        }
+        return !addr.is_empty();
     }
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|dir| PathBuf::from(dir).join("bus").exists())
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+fn unix_path_from_dbus_addr(addr: &str) -> Option<&str> {
+    let rest = addr.strip_prefix("unix:path=")?;
+    Some(rest.split(',').next().unwrap_or(rest))
 }
 
 #[cfg(target_os = "linux")]

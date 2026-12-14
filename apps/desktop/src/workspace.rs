@@ -9,6 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     input::{Input, InputState},
     label::Label,
+    menu::{DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -401,7 +402,7 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
-    fn export_active(&mut self, cx: &mut Context<Self>) {
+    fn export_csv(&mut self, cx: &mut Context<Self>) {
         let locale = self.locale;
         let Some(plot) = self.session.active_plot().cloned() else {
             self.error = t("error.no_plot", locale).into();
@@ -419,40 +420,60 @@ impl StudioApp {
         else {
             return;
         };
-        if let Some(path) =
-            file_pick::pick_save_file(&t("action.export", locale), &format!("{}.csv", plot.variable))
-        {
-            match self.session.export_csv(&array, &path) {
-                Ok(()) => self
-                    .session
-                    .set_status(format!("{} {}", t("status.exported", locale), path.display())),
-                Err(err) => self.error = format!("{err:#}").into(),
-            }
+        let Some(path) = file_pick::pick_save_file(
+            &t("export.csv", locale),
+            &format!("{}.csv", plot.variable),
+        ) else {
+            return;
+        };
+        match self.session.export_csv(&array, &path) {
+            Ok(()) => self
+                .session
+                .set_status(format!("{} {}", t("status.exported", locale), path.display())),
+            Err(err) => self.error = format!("{err:#}").into(),
         }
-        if let (Some(render_img), Some(path)) = (
-            self.plot_image.as_ref(),
-            file_pick::pick_save_file(
-                &t("action.export", locale),
-                &format!("{}_plot.png", plot.variable),
-            ),
-        ) {
-            if let Some(bytes) = render_img.as_bytes(0) {
-                let size = render_img.size(0);
-                let w = u32::from(size.width).max(1);
-                let h = u32::from(size.height).max(1);
-                if let Some(rgba) = RgbaImage::from_raw(w, h, bytes.to_vec()) {
-                    let _ = rgba.save(&path);
-                    self.session.set_status(format!(
-                        "{} {}",
-                        t("status.exported_plot", locale),
-                        path.display()
-                    ));
-                } else {
-                    let _ = self
-                        .session
-                        .export_plot_png(bytes, w, h, &PathBuf::from(&path));
-                }
-            }
+        cx.notify();
+    }
+
+    fn export_png(&mut self, cx: &mut Context<Self>) {
+        let locale = self.locale;
+        let Some(plot) = self.session.active_plot().cloned() else {
+            self.error = t("error.no_plot", locale).into();
+            cx.notify();
+            return;
+        };
+        let Some(render_img) = self.plot_image.clone() else {
+            self.error = t("error.no_plot", locale).into();
+            cx.notify();
+            return;
+        };
+        let Some(path) = file_pick::pick_save_file(
+            &t("export.image", locale),
+            &format!("{}.png", plot.variable),
+        ) else {
+            return;
+        };
+        let Some(bytes) = render_img.as_bytes(0) else {
+            self.error = t("error.export_png", locale).into();
+            cx.notify();
+            return;
+        };
+        let size = render_img.size(0);
+        let w = u32::from(size.width).max(1);
+        let h = u32::from(size.height).max(1);
+        let ok = if let Some(rgba) = RgbaImage::from_raw(w, h, bytes.to_vec()) {
+            rgba.save(&path).is_ok()
+        } else {
+            self.session.export_plot_png(bytes, w, h, &path).is_ok()
+        };
+        if ok {
+            self.session.set_status(format!(
+                "{} {}",
+                t("status.exported_plot", locale),
+                path.display()
+            ));
+        } else {
+            self.error = t("error.export_png", locale).into();
         }
         cx.notify();
     }
@@ -596,6 +617,7 @@ fn chrome_bar(
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let app = cx.entity();
     div()
         .flex()
         .flex_row()
@@ -658,7 +680,26 @@ fn chrome_bar(
                         Button::new("export")
                             .label(t("action.export", locale))
                             .icon(IconName::HardDrive)
-                            .on_click(cx.listener(|this, _, _, cx| this.export_active(cx))),
+                            .dropdown_caret(true)
+                            .dropdown_menu({
+                                let app = app.clone();
+                                move |menu, _, _| {
+                                    menu.item(PopupMenuItem::new(t("export.csv", locale)).on_click({
+                                        let app = app.clone();
+                                        move |_, _, cx| {
+                                            app.update(cx, |this, cx| this.export_csv(cx));
+                                        }
+                                    }))
+                                    .item(
+                                        PopupMenuItem::new(t("export.image", locale)).on_click({
+                                            let app = app.clone();
+                                            move |_, _, cx| {
+                                                app.update(cx, |this, cx| this.export_png(cx));
+                                            }
+                                        }),
+                                    )
+                                }
+                            }),
                     ),
             )
         })
