@@ -5,7 +5,7 @@ mod colormap;
 mod document;
 
 pub use axis::{AxisSpec, Tick, build_ticks};
-pub use colormap::{ColorStop, Colormap};
+pub use colormap::{CURATED_COLORMAPS, ColorStop, Colormap};
 pub use document::{PlotDocument, PlotKind, PlotStyle};
 
 use render_api::Rgba;

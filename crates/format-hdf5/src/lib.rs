@@ -3,14 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, Dimension,
-    DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
+    Dimension, DimensionSelection, DType, GroupNode, VariableMetadata,
 };
-use data_processing::slice_buffer;
+use data_processing::{array_from_packed_slice, slice_buffer};
 use format_api::{FormatError, FormatReader, FormatResult};
 use hdf5_metno as hdf5;
+use hdf5_metno::{Hyperslab, Selection, SliceOrIndex};
 use indexmap::IndexMap;
-use ndarray::ArrayD;
+use ndarray::{ArrayD, IxDyn};
 
 pub struct Hdf5Reader;
 
@@ -70,6 +71,18 @@ impl FormatReader for Hdf5Reader {
         let ds = file
             .dataset(&variable.name)
             .map_err(|e| FormatError::Message(e.to_string()))?;
+
+        let out_shape = selection
+            .output_shape(variable)
+            .map_err(|e| FormatError::Message(e.to_string()))?;
+
+        if let Ok(arr) = read_hyperslab(&ds, variable, selection) {
+            let values = arr.into_iter().collect::<Vec<_>>();
+            let coords = coords_for_selection(variable, selection);
+            return array_from_packed_slice(dataset.id, variable, out_shape, &values, coords)
+                .map_err(|e| FormatError::Message(e.to_string()));
+        }
+
         let arr: ArrayD<f64> = ds
             .read_dyn::<f64>()
             .map_err(|e| FormatError::Message(e.to_string()))?;
@@ -97,6 +110,75 @@ impl FormatReader for Hdf5Reader {
         )
         .map_err(|e| FormatError::Message(e.to_string()))?)
     }
+}
+
+fn read_hyperslab(
+    ds: &hdf5::Dataset,
+    variable: &VariableMetadata,
+    selection: &DimensionSelection,
+) -> Result<ArrayD<f64>, FormatError> {
+    if selection.dims.len() != variable.shape.len() {
+        return Err(FormatError::Message("selection rank mismatch".into()));
+    }
+    let mut slices = Vec::with_capacity(selection.dims.len());
+    for ((_, sel), &len) in selection.dims.iter().zip(variable.shape.iter()) {
+        slices.push(dimsel_to_slice(sel, len)?);
+    }
+    let hyperslab = Hyperslab::from(slices);
+    let sel = Selection::from(hyperslab);
+    ds.read_slice::<f64, _, IxDyn>(sel)
+        .map_err(|e| FormatError::Message(e.to_string()))
+}
+
+fn dimsel_to_slice(sel: &DimSel, len: usize) -> Result<SliceOrIndex, FormatError> {
+    Ok(match sel {
+        DimSel::Index(i) => {
+            if *i >= len {
+                return Err(FormatError::Message(format!(
+                    "index {i} out of bounds for length {len}"
+                )));
+            }
+            SliceOrIndex::Index(*i)
+        }
+        DimSel::All { stride } => SliceOrIndex::SliceTo {
+            start: 0,
+            step: (*stride).max(1),
+            end: len,
+            block: 1,
+        },
+        DimSel::Range { start, end, stride } => {
+            if *start >= len || *end > len || start >= end {
+                return Err(FormatError::Message(format!(
+                    "invalid range [{start},{end}) for length {len}"
+                )));
+            }
+            SliceOrIndex::SliceTo {
+                start: *start,
+                step: (*stride).max(1),
+                end: *end,
+                block: 1,
+            }
+        }
+    })
+}
+
+fn coords_for_selection(
+    variable: &VariableMetadata,
+    selection: &DimensionSelection,
+) -> Vec<CoordinateAxis> {
+    let mut coords = Vec::new();
+    for ((name, sel), &len) in selection.dims.iter().zip(variable.shape.iter()) {
+        if sel.reduces() {
+            continue;
+        }
+        let idxs = sel.indices(len).unwrap_or_default();
+        coords.push(CoordinateAxis {
+            name: name.clone(),
+            values: idxs.iter().map(|&i| i as f64).collect(),
+            units: None,
+        });
+    }
+    coords
 }
 
 fn walk_group(group: &hdf5::Group, node: &mut GroupNode) -> FormatResult<()> {

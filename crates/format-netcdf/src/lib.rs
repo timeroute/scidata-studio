@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, Dimension,
-    DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
+    Dimension, DimensionSelection, DType, GroupNode, VariableMetadata,
 };
-use data_processing::slice_buffer;
+use data_processing::{array_from_packed_slice, slice_buffer};
 use format_api::{FormatError, FormatReader, FormatResult};
 use indexmap::IndexMap;
 use netcdf::types::{FloatType, IntType, NcVariableType};
@@ -94,11 +94,21 @@ impl FormatReader for NetcdfReader {
             .variable(&variable.name)
             .ok_or_else(|| FormatError::Message(format!("variable {} missing", variable.name)))?;
 
+        let out_shape = selection
+            .output_shape(variable)
+            .map_err(|e| FormatError::Message(e.to_string()))?;
+
+        // Prefer hyperslab so large fields never fully enter RAM.
+        if let Ok(values_raw) = read_hyperslab(&var, variable, selection) {
+            let coords = load_coordinates_selected(&file, variable, selection);
+            return array_from_packed_slice(dataset.id, variable, out_shape, &values_raw, coords)
+                .map_err(|e| FormatError::Message(e.to_string()));
+        }
+
         let extents: Vec<_> = variable.shape.iter().map(|&n| 0..n).collect();
         let values_raw: Vec<f64> = var
             .get_values::<f64, _>(extents)
             .map_err(|e| FormatError::Message(e.to_string()))?;
-
         let coords = load_coordinates(&file, variable);
         Ok(slice_buffer(
             dataset.id,
@@ -111,6 +121,90 @@ impl FormatReader for NetcdfReader {
         )
         .map_err(|e| FormatError::Message(e.to_string()))?)
     }
+}
+
+fn read_hyperslab(
+    var: &netcdf::Variable<'_>,
+    variable: &VariableMetadata,
+    selection: &DimensionSelection,
+) -> Result<Vec<f64>, FormatError> {
+    if selection.dims.len() != variable.shape.len() {
+        return Err(FormatError::Message("selection rank mismatch".into()));
+    }
+    let mut extents: Vec<netcdf::Extent> = Vec::with_capacity(selection.dims.len());
+    for ((_, sel), &len) in selection.dims.iter().zip(variable.shape.iter()) {
+        extents.push(dimsel_to_extent(sel, len)?);
+    }
+    var.get_values::<f64, _>(extents)
+        .map_err(|e| FormatError::Message(e.to_string()))
+}
+
+fn dimsel_to_extent(sel: &DimSel, len: usize) -> Result<netcdf::Extent, FormatError> {
+    Ok(match sel {
+        DimSel::Index(i) => {
+            if *i >= len {
+                return Err(FormatError::Message(format!(
+                    "index {i} out of bounds for length {len}"
+                )));
+            }
+            (*i).into()
+        }
+        DimSel::All { stride } => {
+            let stride = (*stride).max(1);
+            (0..len).step_by(stride).into()
+        }
+        DimSel::Range { start, end, stride } => {
+            if *start >= len || *end > len || start >= end {
+                return Err(FormatError::Message(format!(
+                    "invalid range [{start},{end}) for length {len}"
+                )));
+            }
+            let stride = (*stride).max(1);
+            (*start..*end).step_by(stride).into()
+        }
+    })
+}
+
+fn load_coordinates_selected(
+    file: &netcdf::File,
+    variable: &VariableMetadata,
+    selection: &DimensionSelection,
+) -> Vec<CoordinateAxis> {
+    let mut coords = Vec::new();
+    for ((name, sel), &len) in selection.dims.iter().zip(variable.shape.iter()) {
+        if sel.reduces() {
+            continue;
+        }
+        let idxs = sel.indices(len).unwrap_or_default();
+        if let Some(cvar) = file.variable(name) {
+            let full_len = cvar.dimensions().first().map(|d| d.len()).unwrap_or(len);
+            let full = cvar
+                .get_values::<f64, _>([0..full_len])
+                .unwrap_or_else(|_| (0..full_len).map(|i| i as f64).collect());
+            let values: Vec<f64> = idxs
+                .iter()
+                .filter_map(|&i| full.get(i).copied())
+                .collect();
+            let units = cvar.attribute("units").and_then(|a| {
+                attr_to_value(&a).ok().and_then(|v| match v {
+                    AttributeValue::Text(s) => Some(s),
+                    _ => None,
+                })
+            });
+            coords.push(CoordinateAxis {
+                name: name.clone(),
+                values,
+                units,
+            });
+        } else {
+            coords.push(CoordinateAxis {
+                name: name.clone(),
+                values: idxs.iter().map(|&i| i as f64).collect(),
+                units: None,
+            });
+        }
+    }
+    coords
 }
 
 fn variable_meta(var: &netcdf::Variable<'_>) -> FormatResult<VariableMetadata> {

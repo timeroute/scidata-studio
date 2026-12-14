@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use data_cache::SliceCache;
-use data_core::{DataArray, Dataset, DatasetId, DimensionSelection, VariableMetadata};
-use data_processing::default_plot_selection;
+use data_core::{DataArray, Dataset, DatasetId, DimSel, DimensionSelection, VariableMetadata};
+use data_processing::{MAX_DISPLAY_CELLS, apply_display_limit, default_plot_selection};
 use format_api::{FormatRegistry, FormatResult};
 use format_demo::DemoReader;
 use format_grib::GribReader;
@@ -192,14 +192,14 @@ impl AppSession {
             .ok_or_else(|| anyhow!("variable {variable} missing"))?;
         let mut selection = default_plot_selection(&dataset_id.to_string(), &meta);
 
-        // For line plots of 2D+/3D fields, fix spatial dims to mid-points and keep time.
-        if kind == PlotKind::Line && meta.rank() >= 2 {
+        // For line/scatter of 2D+/3D fields, fix spatial dims to mid-points and keep time.
+        if matches!(kind, PlotKind::Line | PlotKind::Scatter) && meta.rank() >= 2 {
             for (name, sel) in selection.dims.iter_mut() {
                 let lower = name.to_ascii_lowercase();
                 if lower.contains("time") || lower == "t" {
-                    *sel = data_core::DimSel::all();
+                    *sel = DimSel::all();
                 } else if let Some(dim) = ds.dimensions().iter().find(|d| d.name == *name) {
-                    *sel = data_core::DimSel::index(dim.length / 2);
+                    *sel = DimSel::index(dim.length / 2);
                 }
             }
             // Ensure result is 1D: if still >1 free dims, fix extras.
@@ -209,20 +209,20 @@ impl AppSession {
                 .unwrap_or(0)
                 > 1
             {
-                if let Some((_, sel)) = selection
-                    .dims
-                    .iter_mut()
-                    .find(|(_, s)| !s.reduces())
-                {
-                    *sel = data_core::DimSel::index(0);
+                if let Some((_, sel)) = selection.dims.iter_mut().find(|(_, s)| !s.reduces()) {
+                    *sel = DimSel::index(0);
                 } else {
                     break;
                 }
             }
         }
 
+        if matches!(kind, PlotKind::Heatmap | PlotKind::Contour) {
+            apply_display_limit(&mut selection, &meta, MAX_DISPLAY_CELLS);
+        }
+
         let id = Uuid::new_v4().to_string();
-        let doc = match kind {
+        let mut doc = match kind {
             PlotKind::Heatmap | PlotKind::Contour => {
                 PlotDocument::new_heatmap(id, dataset_id.to_string(), variable, selection)
             }
@@ -230,6 +230,9 @@ impl AppSession {
                 PlotDocument::new_line(id, dataset_id.to_string(), variable, selection)
             }
         };
+        if kind == PlotKind::Scatter {
+            doc.kind = PlotKind::Scatter;
+        }
         self.plots.push(doc);
         let idx = self.plots.len() - 1;
         self.active_plot = Some(idx);
@@ -252,10 +255,9 @@ impl AppSession {
             l.contains("time") || l == "t"
         });
         let Some((time_name, _)) = time_dim else {
-            let arr = open
-                .reader
-                .read_slice(&open.dataset, meta, selection)
-                .ok()?;
+            let mut sel = selection.clone();
+            apply_display_limit(&mut sel, meta, MAX_DISPLAY_CELLS);
+            let arr = open.reader.read_slice(&open.dataset, meta, &sel).ok()?;
             return arr.finite_minmax();
         };
         let len = open
@@ -269,6 +271,7 @@ impl AppSession {
         let mut gmax = f64::NEG_INFINITY;
         for t in 0..len {
             let mut sel = selection.clone();
+            apply_display_limit(&mut sel, meta, MAX_DISPLAY_CELLS);
             sel.set_index(time_name, t);
             if let Ok(arr) = open.reader.read_slice(&open.dataset, meta, &sel) {
                 if let Some((lo, hi)) = arr.finite_minmax() {
@@ -282,6 +285,105 @@ impl AppSession {
         } else {
             None
         }
+    }
+
+    pub fn set_colormap(&mut self, name: &str) -> Result<()> {
+        let plot = self
+            .active_plot_mut()
+            .ok_or_else(|| anyhow!("no active plot"))?;
+        plot.style.colormap = name.to_string();
+        Ok(())
+    }
+
+    pub fn set_plot_kind(&mut self, kind: PlotKind) -> Result<()> {
+        let plot = self
+            .active_plot_mut()
+            .ok_or_else(|| anyhow!("no active plot"))?;
+        match (plot.kind, kind) {
+            (PlotKind::Line | PlotKind::Scatter, PlotKind::Line | PlotKind::Scatter) => {
+                plot.kind = kind;
+            }
+            (PlotKind::Heatmap | PlotKind::Contour, PlotKind::Heatmap | PlotKind::Contour) => {
+                plot.kind = kind;
+            }
+            _ => {
+                return Err(anyhow!(
+                    "cannot switch between 1D and 2D plot kinds; create a new plot"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// For 1D plots: keep `axis_dim` free (X) and fix every other dim to an index.
+    pub fn set_line_axis_dim(&mut self, axis_dim: &str) -> Result<()> {
+        let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        let dataset_id = self.plots[plot_idx].dataset_id.clone();
+        let variable = self.plots[plot_idx].variable.clone();
+        let time_index = self.plots[plot_idx].time_index;
+        let ds_id = DatasetId(
+            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
+        );
+        let ds = self
+            .dataset(ds_id)
+            .ok_or_else(|| anyhow!("dataset missing"))?
+            .clone();
+        let meta = ds
+            .variable(&variable)
+            .cloned()
+            .ok_or_else(|| anyhow!("variable missing"))?;
+        if !meta.dimensions.iter().any(|d| d == axis_dim) {
+            return Err(anyhow!("dimension {axis_dim} not on variable"));
+        }
+
+        let mut selection = DimensionSelection::new(&dataset_id, &variable);
+        for (name, &len) in meta.dimensions.iter().zip(meta.shape.iter()) {
+            let lower = name.to_ascii_lowercase();
+            let is_time = lower.contains("time") || lower == "t";
+            if name == axis_dim {
+                selection.dims.push((name.clone(), DimSel::all()));
+            } else if is_time {
+                selection.dims.push((
+                    name.clone(),
+                    DimSel::index(time_index.min(len.saturating_sub(1))),
+                ));
+            } else {
+                selection
+                    .dims
+                    .push((name.clone(), DimSel::index(len / 2)));
+            }
+        }
+
+        let plot = &mut self.plots[plot_idx];
+        plot.selection = selection;
+        plot.x_axis = plot_core::AxisSpec::auto(axis_dim);
+        plot.y_axis = plot_core::AxisSpec::auto(variable);
+        if !matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
+            plot.kind = PlotKind::Line;
+        }
+        self.cache.invalidate_dataset(&dataset_id);
+        Ok(())
+    }
+
+    pub fn set_dim_index(&mut self, dim: &str, index: usize) -> Result<()> {
+        let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        let dataset_id = self.plots[plot_idx].dataset_id.clone();
+        let ds_id = DatasetId(
+            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
+        );
+        let len = self
+            .dataset(ds_id)
+            .and_then(|ds| ds.dimensions().iter().find(|d| d.name == dim).map(|d| d.length))
+            .unwrap_or(1);
+        let plot = &mut self.plots[plot_idx];
+        plot.selection
+            .set_index(dim, index.min(len.saturating_sub(1)));
+        let lower = dim.to_ascii_lowercase();
+        if lower.contains("time") || lower == "t" {
+            plot.time_index = index.min(len.saturating_sub(1));
+        }
+        self.cache.invalidate_dataset(&dataset_id);
+        Ok(())
     }
 
     pub fn set_time_index(&mut self, index: usize) -> Result<()> {

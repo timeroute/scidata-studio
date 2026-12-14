@@ -2,7 +2,7 @@
 
 use data_core::DataArray;
 use data_processing::downsample_1d;
-use plot_core::{PlotDocument, PlotInsets, build_ticks};
+use plot_core::{PlotDocument, PlotInsets, PlotKind, build_ticks};
 use render_api::{PlotRenderer, Rgba};
 use render_cpu::CpuRenderer;
 
@@ -107,6 +107,7 @@ impl LinePlot {
         let xspan = (xmax - xmin).abs().max(f64::EPSILON);
         let yspan = (ymax - ymin).abs().max(f64::EPSILON);
 
+        let scatter = matches!(doc.kind, PlotKind::Scatter);
         let mut prev: Option<(i32, i32)> = None;
         for (idx, y) in samples {
             if !y.is_finite() {
@@ -117,7 +118,9 @@ impl LinePlot {
             let px = plot_x0 + ((x - xmin) / xspan) as f32 * (plot_x1 - plot_x0);
             let py = plot_y1 - ((y - ymin) / yspan) as f32 * (plot_y1 - plot_y0);
             let p = (px as i32, py as i32);
-            if let Some(q) = prev {
+            if scatter {
+                fb.fill_rect(p.0 - 1, p.1 - 1, p.0 + 2, p.1 + 2, line);
+            } else if let Some(q) = prev {
                 fb.line(q.0, q.1, p.0, p.1, line);
             }
             prev = Some(p);

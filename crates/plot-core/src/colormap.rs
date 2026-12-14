@@ -15,6 +15,17 @@ pub struct Colormap {
     pub stops: Vec<ColorStop>,
 }
 
+/// Curated default set shown in the colorbar picker (id, label).
+pub const CURATED_COLORMAPS: &[(&str, &str)] = &[
+    ("viridis", "Viridis"),
+    ("plasma", "Plasma"),
+    ("inferno", "Inferno"),
+    ("magma", "Magma"),
+    ("cividis", "Cividis"),
+    ("turbo", "Turbo"),
+    ("coolwarm", "Cool–Warm"),
+];
+
 impl Colormap {
     pub fn viridis() -> Self {
         Self {
@@ -25,6 +36,58 @@ impl Colormap {
                 stop(0.5, 33, 145, 140),
                 stop(0.75, 94, 201, 98),
                 stop(1.0, 253, 231, 37),
+            ],
+        }
+    }
+
+    pub fn plasma() -> Self {
+        Self {
+            name: "plasma".into(),
+            stops: vec![
+                stop(0.0, 13, 8, 135),
+                stop(0.25, 126, 3, 168),
+                stop(0.5, 204, 71, 120),
+                stop(0.75, 248, 149, 64),
+                stop(1.0, 240, 249, 33),
+            ],
+        }
+    }
+
+    pub fn inferno() -> Self {
+        Self {
+            name: "inferno".into(),
+            stops: vec![
+                stop(0.0, 0, 0, 4),
+                stop(0.25, 87, 16, 110),
+                stop(0.5, 188, 55, 84),
+                stop(0.75, 249, 142, 9),
+                stop(1.0, 252, 255, 164),
+            ],
+        }
+    }
+
+    pub fn magma() -> Self {
+        Self {
+            name: "magma".into(),
+            stops: vec![
+                stop(0.0, 0, 0, 4),
+                stop(0.25, 81, 18, 124),
+                stop(0.5, 183, 55, 121),
+                stop(0.75, 249, 142, 94),
+                stop(1.0, 252, 253, 191),
+            ],
+        }
+    }
+
+    pub fn cividis() -> Self {
+        Self {
+            name: "cividis".into(),
+            stops: vec![
+                stop(0.0, 0, 32, 77),
+                stop(0.25, 40, 77, 108),
+                stop(0.5, 96, 118, 103),
+                stop(0.75, 170, 166, 86),
+                stop(1.0, 253, 234, 68),
             ],
         }
     }
@@ -56,6 +119,10 @@ impl Colormap {
 
     pub fn by_name(name: &str) -> Self {
         match name {
+            "plasma" => Self::plasma(),
+            "inferno" => Self::inferno(),
+            "magma" => Self::magma(),
+            "cividis" => Self::cividis(),
             "turbo" => Self::turbo(),
             "coolwarm" => Self::coolwarm(),
             _ => Self::viridis(),

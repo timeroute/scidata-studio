@@ -132,12 +132,103 @@ fn walk_indices(axes: &[Vec<usize>], current: &mut Vec<usize>, visit: &mut dyn F
     }
 }
 
+/// Soft cap on free cells for heatmap display (after stride). ~1024².
+pub const MAX_DISPLAY_CELLS: usize = 1_048_576;
+
 /// Build a default selection that yields a 2D field when possible, else 1D.
 pub fn default_plot_selection(
     dataset_id: &str,
     meta: &VariableMetadata,
 ) -> DimensionSelection {
     DimensionSelection::from_variable_defaults(dataset_id, meta)
+}
+
+/// Increase strides on free axes so the output cell count stays under `max_cells`.
+///
+/// Used for large 2D fields so we read/render a screen-friendly grid instead of
+/// the full native resolution. Mutates `All` / `Range` selections only.
+pub fn apply_display_limit(
+    selection: &mut DimensionSelection,
+    meta: &VariableMetadata,
+    max_cells: usize,
+) {
+    let max_cells = max_cells.max(1);
+    for _ in 0..8 {
+        let Ok(shape) = selection.output_shape(meta) else {
+            return;
+        };
+        if shape.len() < 2 {
+            return;
+        }
+        let cells = shape.iter().try_fold(1usize, |a, &b| a.checked_mul(b));
+        let Some(cells) = cells else {
+            bump_free_strides(selection, 4);
+            continue;
+        };
+        if cells <= max_cells {
+            return;
+        }
+        let factor = ((cells as f64 / max_cells as f64).sqrt().ceil() as usize).max(2);
+        bump_free_strides(selection, factor);
+    }
+}
+
+fn bump_free_strides(selection: &mut DimensionSelection, factor: usize) {
+    let factor = factor.max(2);
+    for (_, sel) in selection.dims.iter_mut() {
+        match sel {
+            data_core::DimSel::All { stride } => {
+                *stride = (*stride).max(1).saturating_mul(factor);
+            }
+            data_core::DimSel::Range { stride, .. } => {
+                *stride = (*stride).max(1).saturating_mul(factor);
+            }
+            data_core::DimSel::Index(_) => {}
+        }
+    }
+}
+
+/// Decode a packed buffer that is already sliced to `out_shape` (hyperslab path).
+pub fn array_from_packed_slice(
+    dataset_id: DatasetId,
+    meta: &VariableMetadata,
+    out_shape: Vec<usize>,
+    packed: &[f64],
+    coordinates: Vec<CoordinateAxis>,
+) -> Result<DataArray, ProcessError> {
+    let expected: usize = if out_shape.is_empty() {
+        1
+    } else {
+        out_shape.iter().product()
+    };
+    if packed.len() != expected {
+        return Err(ProcessError::Message(format!(
+            "packed length {} does not match output shape product {expected}",
+            packed.len()
+        )));
+    }
+    let mut values = Vec::with_capacity(expected);
+    let mut mask = Vec::with_capacity(expected);
+    for &raw in packed {
+        match meta.decode_value(raw) {
+            Some(v) => {
+                values.push(v);
+                mask.push(true);
+            }
+            None => {
+                values.push(f64::NAN);
+                mask.push(false);
+            }
+        }
+    }
+    Ok(DataArray::from_decoded(
+        dataset_id,
+        meta,
+        out_shape,
+        values,
+        DataMask { valid: mask },
+        coordinates,
+    ))
 }
 
 /// Downsample a 1D series for plotting.
@@ -186,5 +277,23 @@ mod tests {
         .unwrap();
         assert_eq!(arr.shape, vec![2, 3]);
         assert_eq!(arr.values, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn display_limit_raises_stride_on_large_2d() {
+        let meta = VariableMetadata::new(
+            "field",
+            DType::F32,
+            vec!["y".into(), "x".into()],
+            vec![4000, 4000],
+        );
+        let mut sel = DimensionSelection::new("ds", "field")
+            .with_dim("y", DimSel::all())
+            .with_dim("x", DimSel::all());
+        apply_display_limit(&mut sel, &meta, 1_000_000);
+        let shape = sel.output_shape(&meta).unwrap();
+        let cells: usize = shape.iter().product();
+        assert!(cells <= 1_000_000, "cells={cells} shape={shape:?}");
+        assert!(matches!(sel.dims[0].1, DimSel::All { stride } if stride > 1));
     }
 }

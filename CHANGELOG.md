@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts
 - File drag-and-drop import; **Enter path** dialog when the system picker is unavailable
 - Open/save via `rfd` (OS native / xdg-desktop-portal); `scripts/env.sh` can start a session D-Bus for portal on VMs
+- Heatmap colorbar picker with curated defaults (viridis / plasma / inferno / magma / cividis / turbo / coolwarm)
+- 1D plots: Line/Scatter type switch and X-axis dimension picker; indexed dims steppable in the inspector
+- Large 2D fields: automatic display stride (~1M cells) plus NetCDF/HDF5 hyperslab reads
 
 ### Changed
 

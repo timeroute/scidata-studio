@@ -18,6 +18,9 @@
 - 项目文档双语化：默认英文的 `README.md` / `CHANGELOG.md`，并提供中文对照版本
 - 支持拖放导入文件；系统选择器不可用时提供 **输入路径** 对话框
 - 打开/保存走 `rfd`（系统原生 / xdg-desktop-portal）；`scripts/env.sh` 可在虚拟机上补会话 D-Bus
+- 热力图色标选择（默认集：viridis / plasma / inferno / magma / cividis / turbo / coolwarm）
+- 一维图可切换曲线/散点，并选择 X 轴维度；检查器可步进固定维索引
+- 大二维场自动显示步进（约百万格点），NetCDF/HDF5 按 hyperslab 读取
 
 ### 变更
 

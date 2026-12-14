@@ -5,7 +5,7 @@ use std::sync::Arc;
 use app_core::AppSession;
 use data_core::{DatasetId, DimSel, VariableMetadata};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
+    ActiveTheme, Disableable as _, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
     input::{Input, InputState},
     label::Label,
@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::{Rgba, RgbaImage};
-use plot_core::PlotKind;
+use plot_core::{CURATED_COLORMAPS, PlotKind};
 use plot_heatmap::HeatmapPlot;
 use plot_line::LinePlot;
 use render_api::PlotRenderer;
@@ -402,6 +402,42 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
+    fn set_colormap(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Err(err) = self.session.set_colormap(name) {
+            self.error = format!("{err:#}").into();
+            cx.notify();
+            return;
+        }
+        self.rebuild_plot(cx);
+    }
+
+    fn set_plot_kind(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
+        if let Err(err) = self.session.set_plot_kind(kind) {
+            self.error = format!("{err:#}").into();
+            cx.notify();
+            return;
+        }
+        self.rebuild_plot(cx);
+    }
+
+    fn set_line_axis_dim(&mut self, dim: &str, cx: &mut Context<Self>) {
+        if let Err(err) = self.session.set_line_axis_dim(dim) {
+            self.error = format!("{err:#}").into();
+            cx.notify();
+            return;
+        }
+        self.rebuild_plot(cx);
+    }
+
+    fn set_dim_index(&mut self, dim: &str, index: usize, cx: &mut Context<Self>) {
+        if let Err(err) = self.session.set_dim_index(dim, index) {
+            self.error = format!("{err:#}").into();
+            cx.notify();
+            return;
+        }
+        self.rebuild_plot(cx);
+    }
+
     fn export_csv(&mut self, cx: &mut Context<Self>) {
         let locale = self.locale;
         let Some(plot) = self.session.active_plot().cloned() else {
@@ -662,6 +698,13 @@ fn chrome_bar(
                             .label(t("action.line", locale))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.plot_selected(PlotKind::Line, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("scatter")
+                            .label(t("action.scatter", locale))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.plot_selected(PlotKind::Scatter, cx)
                             })),
                     )
                     .child(
@@ -1379,11 +1422,37 @@ fn inspector_rail(
     dims: &[(String, DimSel)],
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let dim_lens: Vec<(String, usize)> = variable
+        .map(|v| {
+            v.dimensions
+                .iter()
+                .cloned()
+                .zip(v.shape.iter().copied())
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_heatmap = plot.is_some_and(|p| matches!(p.kind, PlotKind::Heatmap | PlotKind::Contour));
+    let is_lineish = plot.is_some_and(|p| matches!(p.kind, PlotKind::Line | PlotKind::Scatter));
+    let current_cmap = plot
+        .map(|p| p.style.colormap.clone())
+        .unwrap_or_else(|| "viridis".into());
+    let current_kind = plot.map(|p| p.kind);
+    let free_axis = dims
+        .iter()
+        .find(|(_, s)| !s.reduces())
+        .map(|(n, _)| n.clone());
+    let y_label = format!(
+        "{} · {}",
+        t("plot.y_axis", locale),
+        plot.map(|p| p.variable.as_str()).unwrap_or("—")
+    );
+
     div()
         .flex()
         .flex_col()
-        .w(px(280.))
+        .w(px(300.))
         .min_h_0()
+        .overflow_hidden()
         .border_l_1()
         .border_color(cx.theme().border)
         .bg(ConsoleColors::to_rgb(colors.panel))
@@ -1412,6 +1481,79 @@ fn inspector_rail(
                     }),
             ),
         )
+        .when(is_heatmap, |el| {
+            el.child(rail_label(t("plot.colormap", locale), colors)).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1()
+                    .p_3()
+                    .children(CURATED_COLORMAPS.iter().map(|(id, label)| {
+                        let id = (*id).to_string();
+                        let selected = current_cmap == id;
+                        Button::new(format!("cmap-{id}"))
+                            .label(*label)
+                            .when(selected, |b| b.primary())
+                            .when(!selected, |b| b.ghost())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_colormap(&id, cx);
+                            }))
+                    })),
+            )
+        })
+        .when(is_lineish, |el| {
+            el.child(rail_label(t("plot.type", locale), colors))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .p_3()
+                        .child(
+                            Button::new("kind-line")
+                                .label(t("action.line", locale))
+                                .when(current_kind == Some(PlotKind::Line), |b| b.primary())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_plot_kind(PlotKind::Line, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("kind-scatter")
+                                .label(t("action.scatter", locale))
+                                .when(current_kind == Some(PlotKind::Scatter), |b| b.primary())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.set_plot_kind(PlotKind::Scatter, cx);
+                                })),
+                        ),
+                )
+                .child(rail_label(t("plot.x_axis", locale), colors))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p_3()
+                        .children(dim_lens.iter().map(|(name, _)| {
+                            let name = name.clone();
+                            let selected = free_axis.as_deref() == Some(name.as_str());
+                            Button::new(format!("xaxis-{name}"))
+                                .label(name.clone())
+                                .when(selected, |b| b.primary())
+                                .when(!selected, |b| b.ghost())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.set_line_axis_dim(&name, cx);
+                                }))
+                        })),
+                )
+                .child(
+                    div().px_3().pb_2().child(
+                        Label::new(y_label)
+                            .text_xs()
+                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                    ),
+                )
+        })
         .child(rail_label(t("panel.slice", locale), colors))
         .child(
             div().flex().flex_col().gap_1().p_3().children(
@@ -1420,31 +1562,92 @@ fn inspector_rail(
                 } else {
                     dims.iter()
                         .map(|(name, sel)| {
-                            let text = match sel {
-                                DimSel::All { stride } => {
-                                    format!(
-                                        "{name}: {} /{stride}",
-                                        t("slice.all", locale)
-                                    )
-                                }
-                                DimSel::Index(i) => {
-                                    format!("{name}: {} {i}", t("slice.index", locale))
-                                }
-                                DimSel::Range { start, end, stride } => {
-                                    format!("{name}: [{start},{end}) /{stride}")
-                                }
-                            };
-                            div()
-                                .px_2()
-                                .py_1()
-                                .rounded_md()
-                                .bg(ConsoleColors::to_rgb(colors.canvas))
-                                .child(
-                                    Label::new(text)
+                            let len = dim_lens
+                                .iter()
+                                .find(|(n, _)| n == name)
+                                .map(|(_, l)| *l)
+                                .unwrap_or(1);
+                            match sel {
+                                DimSel::All { stride } => div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(ConsoleColors::to_rgb(colors.canvas))
+                                    .child(
+                                        Label::new(format!(
+                                            "{name}: {} /{stride}",
+                                            t("slice.all", locale)
+                                        ))
                                         .text_xs()
                                         .font_family(SharedString::from("monospace")),
-                                )
-                                .into_any_element()
+                                    )
+                                    .into_any_element(),
+                                DimSel::Index(i) => {
+                                    let dim = name.clone();
+                                    let idx = *i;
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_1()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(ConsoleColors::to_rgb(colors.canvas))
+                                        .child(
+                                            Label::new(format!("{name}:"))
+                                                .text_xs()
+                                                .font_family(SharedString::from("monospace")),
+                                        )
+                                        .child(
+                                            Button::new(format!("dim-prev-{name}"))
+                                                .label("◀")
+                                                .ghost()
+                                                .disabled(idx == 0)
+                                                .on_click({
+                                                    let dim = dim.clone();
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.set_dim_index(
+                                                            &dim,
+                                                            idx.saturating_sub(1),
+                                                            cx,
+                                                        );
+                                                    })
+                                                }),
+                                        )
+                                        .child(
+                                            Label::new(format!("{idx}/{len}"))
+                                                .text_xs()
+                                                .font_family(SharedString::from("monospace")),
+                                        )
+                                        .child(
+                                            Button::new(format!("dim-next-{name}"))
+                                                .label("▶")
+                                                .ghost()
+                                                .disabled(idx + 1 >= len)
+                                                .on_click({
+                                                    let dim = dim.clone();
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        this.set_dim_index(&dim, idx + 1, cx);
+                                                    })
+                                                }),
+                                        )
+                                        .into_any_element()
+                                }
+                                DimSel::Range { start, end, stride } => div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(ConsoleColors::to_rgb(colors.canvas))
+                                    .child(
+                                        Label::new(format!(
+                                            "{name}: [{start},{end}) /{stride}"
+                                        ))
+                                        .text_xs()
+                                        .font_family(SharedString::from("monospace")),
+                                    )
+                                    .into_any_element(),
+                            }
                         })
                         .collect()
                 },
@@ -1455,7 +1658,13 @@ fn inspector_rail(
             div().p_3().child(
                 Label::new(
                     plot.map(|p| {
-                        format!("{} · {} · t={}", p.kind.as_str(), p.variable, p.time_index)
+                        format!(
+                            "{} · {} · t={} · {}",
+                            p.kind.as_str(),
+                            p.variable,
+                            p.time_index,
+                            p.style.colormap
+                        )
                     })
                     .unwrap_or_else(|| t("none", locale)),
                 )
