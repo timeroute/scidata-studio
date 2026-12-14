@@ -1,0 +1,9 @@
+[package]
+name = "render-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CPU framebuffer renderer backend"
+
+[dependencies]
+render-api.workspace = true

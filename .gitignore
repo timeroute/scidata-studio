@@ -1,0 +1,13 @@
+/target/
+**/*.rs.bk
+.DS_Store
+*.swp
+.idea/
+.vscode/
+*.log
+/Cargo.lock.bak
+/tests/data/*.h5
+/tests/data/*.grib2
+!/tests/data/.gitkeep
+!/tests/data/README.md
+!/tests/data/wrfout_demo.nc

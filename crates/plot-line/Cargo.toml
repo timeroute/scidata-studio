@@ -1,0 +1,13 @@
+[package]
+name = "plot-line"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "1D scientific line plot renderer"
+
+[dependencies]
+data-core.workspace = true
+data-processing.workspace = true
+plot-core.workspace = true
+render-api.workspace = true
+render-cpu.workspace = true

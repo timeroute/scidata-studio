@@ -1,0 +1,12 @@
+[package]
+name = "plot-heatmap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "2D scientific heatmap renderer"
+
+[dependencies]
+data-core.workspace = true
+plot-core.workspace = true
+render-api.workspace = true
+render-cpu.workspace = true

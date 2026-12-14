@@ -1,0 +1,108 @@
+# SciData Studio
+
+跨平台科学数据分析与可视化桌面软件（原方案名 MetData Studio）。面向气象与地球科学场景，聚焦 **NetCDF / HDF5 / GRIB** 读取、多维切片，以及独立的科学绘图引擎（一维曲线、二维色彩图）。
+
+技术路线：**Rust + GPUI Kit + 独立 Plot Engine（CPU 渲染，预留 wgpu）**。
+
+## 当前能力（第一版可用切片）
+
+- 桌面工作台：数据集列表、变量浏览器、绘图工作区、属性/切片检查器、时间步切换
+- 内置 WRF-like Demo 数据集（无需外部文件即可演示 T2 热力图与时间序列）
+- 格式适配器：`NetCDF`（libnetcdf）、`HDF5`（hdf5-metno）、`GRIB`（pure Rust `grib`）、`Demo`
+- 通用维度切片模型（固定索引 / 全轴 / 范围）
+- 一维折线与二维 Heatmap（含色标）
+- CSV / 图像导出入口
+
+不包含：地图底图、GIS、三维地球。
+
+## 依赖
+
+### Rust
+
+- Rust **1.85+**（推荐 1.100，见 `rust-toolchain.toml`）
+
+### 系统库（Linux 示例）
+
+```bash
+sudo apt-get install -y \
+  build-essential pkg-config clang cmake \
+  libfontconfig1-dev libfreetype6-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev \
+  libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libwayland-dev \
+  libnetcdf-dev libhdf5-dev libeccodes-dev
+```
+
+Ubuntu 的 HDF5 头文件在 `/usr/include/hdf5/serial`。构建前可设置：
+
+```bash
+export HDF5_DIR=/tmp/hdf5-prefix
+mkdir -p "$HDF5_DIR/include" "$HDF5_DIR/lib"
+ln -sfn /usr/include/hdf5/serial/* "$HDF5_DIR/include/"
+ln -sfn /usr/lib/x86_64-linux-gnu/libhdf5_serial.so "$HDF5_DIR/lib/libhdf5.so"
+```
+
+也可直接运行：
+
+```bash
+./scripts/setup-hdf5-env.sh
+source scripts/env.sh
+```
+
+## 运行
+
+```bash
+source scripts/env.sh   # HDF5 前缀 + 无 GPU 时的 lavapipe
+cargo run -p scidata-studio
+```
+
+无独立 GPU 的 Linux 环境需安装 `mesa-vulkan-drivers`，`scripts/env.sh` 会自动指向 lavapipe ICD。
+
+启动后会自动加载 Demo WRF 数据并绘制 `T2` 热力图。可：
+
+1. 在左侧选择变量
+2. 点击 **Heatmap** / **Line** 创建图表
+3. 用 **◀ Time / Time ▶** 切换时间步
+4. **Open…** 打开本地 `.nc` / `.h5` / `.grib2` 文件
+5. **Export** 导出 CSV 与绘图图像
+
+### 生成样例 NetCDF
+
+```bash
+cargo run -p scidata-studio --bin scidata-gen-sample
+# 写出 tests/data/wrfout_demo.nc
+```
+
+## 工程结构
+
+```text
+apps/desktop          # GPUI Kit 桌面应用
+crates/
+  app-core            # 会话、打开文件、绘图文档
+  data-core           # Dataset / Variable / Slice 模型
+  data-processing     # 切片与降采样
+  data-cache          # 切片缓存
+  format-*            # NetCDF / HDF5 / GRIB / Demo 适配器
+  plot-*              # 绘图核心、折线、热力图、交互状态
+  render-*            # 渲染抽象与 CPU framebuffer
+  ui-shell            # 应用壳常量
+resources/colormaps   # 色标资源
+```
+
+## 测试
+
+```bash
+source scripts/env.sh
+cargo test -p data-core -p data-processing -p plot-core
+```
+
+## 后续方向
+
+- Dock 多面板布局持久化、多图表联动与动画播放
+- Contour / 统计图 / wgpu GPU 加速热力图
+- 工作区配置保存与可复现分析流程
+- Windows / macOS 安装包与更多真实 GRIB 网格语义
+
+## 许可
+
+Apache-2.0

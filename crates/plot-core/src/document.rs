@@ -1,0 +1,118 @@
+use data_core::DimensionSelection;
+use serde::{Deserialize, Serialize};
+
+use crate::{AxisSpec, Colormap};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlotKind {
+    Line,
+    Heatmap,
+    Scatter,
+    Contour,
+}
+
+impl PlotKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Line => "Line",
+            Self::Heatmap => "Heatmap",
+            Self::Scatter => "Scatter",
+            Self::Contour => "Contour",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlotStyle {
+    pub title: String,
+    pub line_color: [u8; 4],
+    pub line_width: f32,
+    pub background: [u8; 4],
+    pub grid: bool,
+    pub colormap: String,
+}
+
+impl Default for PlotStyle {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            line_color: [79, 195, 247, 255],
+            line_width: 2.0,
+            background: [18, 22, 28, 255],
+            grid: true,
+            colormap: "viridis".into(),
+        }
+    }
+}
+
+/// Serializable plot configuration separated from live data arrays.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlotDocument {
+    pub id: String,
+    pub kind: PlotKind,
+    pub dataset_id: String,
+    pub variable: String,
+    pub selection: DimensionSelection,
+    pub x_axis: AxisSpec,
+    pub y_axis: AxisSpec,
+    pub style: PlotStyle,
+    pub time_index: usize,
+    pub vmin: Option<f64>,
+    pub vmax: Option<f64>,
+}
+
+impl PlotDocument {
+    pub fn new_heatmap(
+        id: impl Into<String>,
+        dataset_id: impl Into<String>,
+        variable: impl Into<String>,
+        selection: DimensionSelection,
+    ) -> Self {
+        let variable = variable.into();
+        Self {
+            id: id.into(),
+            kind: PlotKind::Heatmap,
+            dataset_id: dataset_id.into(),
+            variable: variable.clone(),
+            selection,
+            x_axis: AxisSpec::auto("X"),
+            y_axis: AxisSpec::auto("Y"),
+            style: PlotStyle {
+                title: variable,
+                ..PlotStyle::default()
+            },
+            time_index: 0,
+            vmin: None,
+            vmax: None,
+        }
+    }
+
+    pub fn new_line(
+        id: impl Into<String>,
+        dataset_id: impl Into<String>,
+        variable: impl Into<String>,
+        selection: DimensionSelection,
+    ) -> Self {
+        let variable = variable.into();
+        Self {
+            id: id.into(),
+            kind: PlotKind::Line,
+            dataset_id: dataset_id.into(),
+            variable: variable.clone(),
+            selection,
+            x_axis: AxisSpec::auto("Index"),
+            y_axis: AxisSpec::auto(variable.clone()),
+            style: PlotStyle {
+                title: variable,
+                ..PlotStyle::default()
+            },
+            time_index: 0,
+            vmin: None,
+            vmax: None,
+        }
+    }
+
+    pub fn colormap(&self) -> Colormap {
+        Colormap::by_name(&self.style.colormap)
+    }
+}

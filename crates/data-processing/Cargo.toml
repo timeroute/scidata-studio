@@ -1,0 +1,13 @@
+[package]
+name = "data-processing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Scientific array slicing, resampling and statistics helpers"
+
+[dependencies]
+data-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+approx = "0.5"

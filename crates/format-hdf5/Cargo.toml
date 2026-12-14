@@ -1,0 +1,14 @@
+[package]
+name = "format-hdf5"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HDF5 format adapter for SciData Studio"
+
+[dependencies]
+data-core.workspace = true
+data-processing.workspace = true
+format-api.workspace = true
+hdf5-metno = "0.15"
+indexmap.workspace = true
+ndarray.workspace = true

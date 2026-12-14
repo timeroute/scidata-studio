@@ -1,0 +1,12 @@
+[package]
+name = "plot-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Scientific plot documents, axes, colormaps and layout"
+
+[dependencies]
+data-core.workspace = true
+render-api.workspace = true
+serde.workspace = true
+serde_json.workspace = true

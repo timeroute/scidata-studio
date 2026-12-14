@@ -1,0 +1,10 @@
+[package]
+name = "format-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Format adapter traits for scientific data readers"
+
+[dependencies]
+data-core.workspace = true
+thiserror.workspace = true

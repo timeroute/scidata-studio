@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/desktop",
+    "crates/app-core",
+    "crates/data-core",
+    "crates/data-processing",
+    "crates/data-cache",
+    "crates/format-api",
+    "crates/format-demo",
+    "crates/format-netcdf",
+    "crates/format-hdf5",
+    "crates/format-grib",
+    "crates/plot-core",
+    "crates/plot-line",
+    "crates/plot-heatmap",
+    "crates/plot-interaction",
+    "crates/render-api",
+    "crates/render-cpu",
+    "crates/ui-shell",
+]
+default-members = ["apps/desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+gpui-kit = "0.13.0"
+indexmap = { version = "2", features = ["serde"] }
+moka = { version = "0.12", features = ["sync"] }
+ndarray = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+app-core = { path = "crates/app-core" }
+data-core = { path = "crates/data-core" }
+data-processing = { path = "crates/data-processing" }
+data-cache = { path = "crates/data-cache" }
+format-api = { path = "crates/format-api" }
+format-demo = { path = "crates/format-demo" }
+format-netcdf = { path = "crates/format-netcdf" }
+format-hdf5 = { path = "crates/format-hdf5" }
+format-grib = { path = "crates/format-grib" }
+plot-core = { path = "crates/plot-core" }
+plot-line = { path = "crates/plot-line" }
+plot-heatmap = { path = "crates/plot-heatmap" }
+plot-interaction = { path = "crates/plot-interaction" }
+render-api = { path = "crates/render-api" }
+render-cpu = { path = "crates/render-cpu" }
+ui-shell = { path = "crates/ui-shell" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

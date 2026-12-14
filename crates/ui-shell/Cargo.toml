@@ -1,0 +1,9 @@
+[package]
+name = "ui-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared GPUI Kit shell helpers for SciData Studio"
+
+[dependencies]
+gpui-kit.workspace = true

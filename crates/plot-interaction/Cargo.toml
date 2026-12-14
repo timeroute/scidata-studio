@@ -1,0 +1,9 @@
+[package]
+name = "plot-interaction"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zoom, pan and probe state for scientific plots"
+
+[dependencies]
+serde.workspace = true

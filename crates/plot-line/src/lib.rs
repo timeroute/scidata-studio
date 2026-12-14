@@ -1,0 +1,159 @@
+//! 1D line plot drawing onto a CPU framebuffer.
+
+use data_core::DataArray;
+use data_processing::downsample_1d;
+use plot_core::{PlotDocument, PlotInsets, build_ticks};
+use render_api::{PlotRenderer, Rgba};
+use render_cpu::CpuRenderer;
+
+pub struct LinePlot;
+
+impl LinePlot {
+    pub fn render(doc: &PlotDocument, data: &DataArray, width: u32, height: u32) -> CpuRenderer {
+        let mut renderer = CpuRenderer::new(width, height);
+        let bg = Rgba::new(
+            doc.style.background[0],
+            doc.style.background[1],
+            doc.style.background[2],
+            doc.style.background[3],
+        );
+        renderer.clear(bg);
+
+        let insets = PlotInsets::default();
+        let plot_x0 = insets.left;
+        let plot_y0 = insets.top;
+        let plot_x1 = width as f32 - insets.right;
+        let plot_y1 = height as f32 - insets.bottom;
+        if plot_x1 <= plot_x0 || plot_y1 <= plot_y0 {
+            return renderer;
+        }
+
+        let series: Vec<f64> = if let Some(vals) = data.as_1d() {
+            vals.to_vec()
+        } else {
+            data.values.clone()
+        };
+        if series.is_empty() {
+            return renderer;
+        }
+
+        let xs: Vec<f64> = if let Some(c) = data.coordinates.first() {
+            if c.values.len() == series.len() {
+                c.values.clone()
+            } else {
+                (0..series.len()).map(|i| i as f64).collect()
+            }
+        } else {
+            (0..series.len()).map(|i| i as f64).collect()
+        };
+
+        let (ymin, ymax) = series
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(None, |acc, v| match acc {
+                None => Some((v, v)),
+                Some((a, b)) => Some((a.min(v), b.max(v))),
+            })
+            .unwrap_or((0.0, 1.0));
+        let (xmin, xmax) = xs
+            .iter()
+            .copied()
+            .fold((xs[0], xs[0]), |(a, b), v| (a.min(v), b.max(v)));
+        let (xmin, xmax) = doc.x_axis.resolve_range(xmin, xmax);
+        let (ymin, ymax) = doc.y_axis.resolve_range(ymin, ymax);
+
+        let fb = renderer.framebuffer_mut();
+        // Plot frame
+        fb.fill_rect(
+            plot_x0 as i32,
+            plot_y0 as i32,
+            plot_x1 as i32,
+            plot_y1 as i32,
+            Rgba::rgb(12, 16, 22),
+        );
+
+        if doc.style.grid {
+            let xticks = build_ticks(xmin, xmax, plot_x0, plot_x1, 6);
+            let yticks = build_ticks(ymin, ymax, plot_y1, plot_y0, 6);
+            let grid = Rgba::rgb(40, 48, 58);
+            for t in &xticks {
+                fb.line(
+                    t.position as i32,
+                    plot_y0 as i32,
+                    t.position as i32,
+                    plot_y1 as i32,
+                    grid,
+                );
+            }
+            for t in &yticks {
+                fb.line(
+                    plot_x0 as i32,
+                    t.position as i32,
+                    plot_x1 as i32,
+                    t.position as i32,
+                    grid,
+                );
+            }
+        }
+
+        let samples = downsample_1d(&series, ((plot_x1 - plot_x0) as usize).max(64));
+        let line = Rgba::new(
+            doc.style.line_color[0],
+            doc.style.line_color[1],
+            doc.style.line_color[2],
+            doc.style.line_color[3],
+        );
+        let xspan = (xmax - xmin).abs().max(f64::EPSILON);
+        let yspan = (ymax - ymin).abs().max(f64::EPSILON);
+
+        let mut prev: Option<(i32, i32)> = None;
+        for (idx, y) in samples {
+            if !y.is_finite() {
+                prev = None;
+                continue;
+            }
+            let x = xs.get(idx).copied().unwrap_or(idx as f64);
+            let px = plot_x0 + ((x - xmin) / xspan) as f32 * (plot_x1 - plot_x0);
+            let py = plot_y1 - ((y - ymin) / yspan) as f32 * (plot_y1 - plot_y0);
+            let p = (px as i32, py as i32);
+            if let Some(q) = prev {
+                fb.line(q.0, q.1, p.0, p.1, line);
+            }
+            prev = Some(p);
+        }
+
+        // Frame border
+        let border = Rgba::rgb(90, 100, 115);
+        fb.line(
+            plot_x0 as i32,
+            plot_y0 as i32,
+            plot_x1 as i32,
+            plot_y0 as i32,
+            border,
+        );
+        fb.line(
+            plot_x0 as i32,
+            plot_y1 as i32,
+            plot_x1 as i32,
+            plot_y1 as i32,
+            border,
+        );
+        fb.line(
+            plot_x0 as i32,
+            plot_y0 as i32,
+            plot_x0 as i32,
+            plot_y1 as i32,
+            border,
+        );
+        fb.line(
+            plot_x1 as i32,
+            plot_y0 as i32,
+            plot_x1 as i32,
+            plot_y1 as i32,
+            border,
+        );
+
+        renderer
+    }
+}

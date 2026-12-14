@@ -1,0 +1,13 @@
+[package]
+name = "format-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-memory WRF-like demo datasets for SciData Studio"
+
+[dependencies]
+chrono.workspace = true
+data-core.workspace = true
+data-processing.workspace = true
+format-api.workspace = true
+indexmap.workspace = true

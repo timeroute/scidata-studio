@@ -1,0 +1,22 @@
+[package]
+name = "app-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Application state, dataset manager and command helpers"
+
+[dependencies]
+anyhow.workspace = true
+data-cache.workspace = true
+data-core.workspace = true
+data-processing.workspace = true
+format-api.workspace = true
+format-demo.workspace = true
+format-grib.workspace = true
+format-hdf5.workspace = true
+format-netcdf.workspace = true
+plot-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true

@@ -1,0 +1,311 @@
+//! Application-level dataset and plot session management.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result, anyhow};
+use data_cache::SliceCache;
+use data_core::{DataArray, Dataset, DatasetId, DimensionSelection, VariableMetadata};
+use data_processing::default_plot_selection;
+use format_api::{FormatRegistry, FormatResult};
+use format_demo::DemoReader;
+use format_grib::GribReader;
+use format_hdf5::Hdf5Reader;
+use format_netcdf::NetcdfReader;
+use plot_core::{PlotDocument, PlotKind};
+use serde::{Deserialize, Serialize};
+use tracing::info;
+use uuid::Uuid;
+
+#[derive(Clone)]
+struct OpenDataset {
+    dataset: Dataset,
+    reader: Arc<dyn format_api::FormatReader>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecentFile {
+    pub path: PathBuf,
+    pub format: String,
+}
+
+pub struct AppSession {
+    registry: FormatRegistry,
+    datasets: HashMap<DatasetId, OpenDataset>,
+    plots: Vec<PlotDocument>,
+    active_plot: Option<usize>,
+    cache: SliceCache,
+    recent: Vec<RecentFile>,
+    status: String,
+}
+
+impl AppSession {
+    pub fn new() -> Self {
+        let mut registry = FormatRegistry::new();
+        registry.register(Arc::new(DemoReader::new()));
+        registry.register(Arc::new(NetcdfReader::new()));
+        registry.register(Arc::new(Hdf5Reader::new()));
+        registry.register(Arc::new(GribReader::new()));
+        Self {
+            registry,
+            datasets: HashMap::new(),
+            plots: Vec::new(),
+            active_plot: None,
+            cache: SliceCache::new(64),
+            recent: Vec::new(),
+            status: "Ready".into(),
+        }
+    }
+
+    pub fn status(&self) -> &str {
+        &self.status
+    }
+
+    pub fn set_status(&mut self, msg: impl Into<String>) {
+        self.status = msg.into();
+    }
+
+    pub fn datasets(&self) -> Vec<&Dataset> {
+        let mut v: Vec<_> = self.datasets.values().map(|d| &d.dataset).collect();
+        v.sort_by(|a, b| a.name.cmp(&b.name));
+        v
+    }
+
+    pub fn dataset(&self, id: DatasetId) -> Option<&Dataset> {
+        self.datasets.get(&id).map(|d| &d.dataset)
+    }
+
+    pub fn plots(&self) -> &[PlotDocument] {
+        &self.plots
+    }
+
+    pub fn active_plot(&self) -> Option<&PlotDocument> {
+        self.active_plot.and_then(|i| self.plots.get(i))
+    }
+
+    pub fn active_plot_mut(&mut self) -> Option<&mut PlotDocument> {
+        let i = self.active_plot?;
+        self.plots.get_mut(i)
+    }
+
+    pub fn set_active_plot(&mut self, index: usize) {
+        if index < self.plots.len() {
+            self.active_plot = Some(index);
+        }
+    }
+
+    pub fn recent(&self) -> &[RecentFile] {
+        &self.recent
+    }
+
+    pub fn open_demo(&mut self) -> Result<DatasetId> {
+        self.open_path(&DemoReader::demo_path())
+    }
+
+    pub fn open_path(&mut self, path: &Path) -> Result<DatasetId> {
+        let (reader, dataset) = self
+            .registry
+            .open(path)
+            .with_context(|| format!("failed to open {}", path.display()))?;
+        let id = dataset.id;
+        info!(%id, name = %dataset.name, format = %dataset.format, "opened dataset");
+        self.recent.insert(
+            0,
+            RecentFile {
+                path: dataset.source.clone(),
+                format: dataset.format.to_string(),
+            },
+        );
+        self.recent.truncate(12);
+        self.status = format!("Opened {} ({})", dataset.name, dataset.format);
+        self.datasets.insert(
+            id,
+            OpenDataset {
+                dataset,
+                reader,
+            },
+        );
+        Ok(id)
+    }
+
+    pub fn close_dataset(&mut self, id: DatasetId) {
+        if let Some(ds) = self.datasets.remove(&id) {
+            self.cache.invalidate_dataset(&id.to_string());
+            self.plots
+                .retain(|p| p.dataset_id != id.to_string());
+            if self.plots.is_empty() {
+                self.active_plot = None;
+            } else {
+                self.active_plot = Some(0);
+            }
+            self.status = format!("Closed {}", ds.dataset.name);
+        }
+    }
+
+    pub fn read_slice(
+        &self,
+        dataset_id: DatasetId,
+        variable: &str,
+        selection: &DimensionSelection,
+    ) -> FormatResult<DataArray> {
+        if let Some(cached) =
+            self.cache
+                .get(&dataset_id.to_string(), variable, selection)
+        {
+            return Ok((*cached).clone());
+        }
+        let open = self
+            .datasets
+            .get(&dataset_id)
+            .ok_or_else(|| format_api::FormatError::Message("dataset not open".into()))?;
+        let meta = open
+            .dataset
+            .variable(variable)
+            .ok_or_else(|| format_api::FormatError::Message(format!("no variable {variable}")))?;
+        let array = open.reader.read_slice(&open.dataset, meta, selection)?;
+        self.cache.insert(
+            &dataset_id.to_string(),
+            variable,
+            selection,
+            array.clone(),
+        );
+        Ok(array)
+    }
+
+    pub fn create_plot_for_variable(
+        &mut self,
+        dataset_id: DatasetId,
+        variable: &str,
+        kind: PlotKind,
+    ) -> Result<usize> {
+        let ds = self
+            .dataset(dataset_id)
+            .ok_or_else(|| anyhow!("dataset missing"))?;
+        let meta: VariableMetadata = ds
+            .variable(variable)
+            .cloned()
+            .ok_or_else(|| anyhow!("variable {variable} missing"))?;
+        let mut selection = default_plot_selection(&dataset_id.to_string(), &meta);
+
+        // For line plots of 2D+/3D fields, fix spatial dims to mid-points and keep time.
+        if kind == PlotKind::Line && meta.rank() >= 2 {
+            for (name, sel) in selection.dims.iter_mut() {
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("time") || lower == "t" {
+                    *sel = data_core::DimSel::all();
+                } else if let Some(dim) = ds.dimensions().iter().find(|d| d.name == *name) {
+                    *sel = data_core::DimSel::index(dim.length / 2);
+                }
+            }
+            // Ensure result is 1D: if still >1 free dims, fix extras.
+            while selection
+                .output_shape(&meta)
+                .map(|s| s.len())
+                .unwrap_or(0)
+                > 1
+            {
+                if let Some((_, sel)) = selection
+                    .dims
+                    .iter_mut()
+                    .find(|(_, s)| !s.reduces())
+                {
+                    *sel = data_core::DimSel::index(0);
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let id = Uuid::new_v4().to_string();
+        let doc = match kind {
+            PlotKind::Heatmap | PlotKind::Contour => {
+                PlotDocument::new_heatmap(id, dataset_id.to_string(), variable, selection)
+            }
+            PlotKind::Line | PlotKind::Scatter => {
+                PlotDocument::new_line(id, dataset_id.to_string(), variable, selection)
+            }
+        };
+        self.plots.push(doc);
+        let idx = self.plots.len() - 1;
+        self.active_plot = Some(idx);
+        self.status = format!("Created {} plot for {variable}", kind.as_str());
+        Ok(idx)
+    }
+
+    pub fn set_time_index(&mut self, index: usize) -> Result<()> {
+        let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        let dataset_id = {
+            let plot = &self.plots[plot_idx];
+            plot.dataset_id.clone()
+        };
+        let ds_id = DatasetId(
+            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
+        );
+        let ds = self
+            .dataset(ds_id)
+            .ok_or_else(|| anyhow!("dataset missing"))?
+            .clone();
+        let plot = &mut self.plots[plot_idx];
+        plot.time_index = index;
+        for (name, sel) in plot.selection.dims.iter_mut() {
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("time") || lower == "t" {
+                let len = ds
+                    .dimensions()
+                    .iter()
+                    .find(|d| d.name == *name)
+                    .map(|d| d.length)
+                    .unwrap_or(1);
+                *sel = data_core::DimSel::index(index.min(len.saturating_sub(1)));
+            }
+        }
+        self.cache.invalidate_dataset(&dataset_id);
+        Ok(())
+    }
+
+    pub fn export_csv(&self, array: &DataArray, path: &Path) -> Result<()> {
+        let mut out = String::from("index,value,valid\n");
+        for (i, v) in array.values.iter().enumerate() {
+            out.push_str(&format!("{},{},{}\n", i, v, array.mask.is_valid(i)));
+        }
+        std::fs::write(path, out)?;
+        Ok(())
+    }
+
+    pub fn export_plot_png(&self, rgba: &[u8], width: u32, height: u32, path: &Path) -> Result<()> {
+        image_write_png(path, width, height, rgba)
+    }
+}
+
+impl Default for AppSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn image_write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+    // Minimal uncompressed PNG writer avoided; use a tiny dependency-free approach via `png` if
+    // available. For the first slice, write a PPM which always works, plus rename note.
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("ppm"))
+        || true
+    {
+        let ppm_path = path.with_extension("ppm");
+        let mut body = format!("P6\n{width} {height}\n255\n").into_bytes();
+        for chunk in rgba.chunks(4) {
+            if chunk.len() == 4 {
+                body.extend_from_slice(&chunk[..3]);
+            }
+        }
+        std::fs::write(&ppm_path, body)?;
+        if path.extension().and_then(|e| e.to_str()) != Some("ppm") {
+            // Also keep requested path as PPM bytes when png crate is absent.
+            std::fs::copy(&ppm_path, path)?;
+        }
+        return Ok(());
+    }
+    Err(anyhow!("unsupported export"))
+}
