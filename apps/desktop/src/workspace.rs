@@ -259,19 +259,32 @@ impl StudioApp {
                     plot.vmax = Some(hi);
                 }
 
+                // Heatmap/contour need 2-D; a collapsed slice falls back to a profile line.
+                let render_as_line = matches!(plot.kind, PlotKind::Line | PlotKind::Scatter)
+                    || (matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
+                        && array.rank() < 2);
+                let collapsed_heatmap = matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
+                    && array.rank() < 2;
+
                 if self.interaction.view.is_none() {
+                    self.seed_view_from_axes(&plot, &array);
+                } else if collapsed_heatmap {
+                    // Drop a stale 2-D view window when the field collapses to 1-D.
+                    self.interaction.view = None;
                     self.seed_view_from_axes(&plot, &array);
                 }
 
                 let (w, h) = self.plot_size;
                 let view = self.interaction.view.as_ref();
-                let rendered = match plot.kind {
-                    PlotKind::Heatmap | PlotKind::Contour => {
-                        HeatmapPlot::render_with_view(&plot, &array, w, h, view)
+                let rendered = if render_as_line {
+                    // Keep document kind; temporarily render with line geometry.
+                    let mut line_doc = plot.clone();
+                    if collapsed_heatmap {
+                        line_doc.kind = PlotKind::Line;
                     }
-                    PlotKind::Line | PlotKind::Scatter => {
-                        LinePlot::render_with_view(&plot, &array, w, h, view)
-                    }
+                    LinePlot::render_with_view(&line_doc, &array, w, h, view)
+                } else {
+                    HeatmapPlot::render_with_view(&plot, &array, w, h, view)
                 };
                 let fb = rendered.framebuffer();
                 let mut imgbuf = RgbaImage::new(fb.width, fb.height);
@@ -318,33 +331,38 @@ impl StudioApp {
                 } else {
                     String::new()
                 };
+                let pack = if packing.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {packing}")
+                };
                 if let Some((ny, nx, _)) = array.as_2d() {
                     self.probe_text = format!(
-                        "{} · {}×{} · {} · t={} · {range}{units}{}",
+                        "{} · {}×{} · {} · t={} · {range}{units}{pack}",
                         plot.style.title,
                         ny,
                         nx,
                         plot.kind.as_str(),
                         plot.time_index,
-                        if packing.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" · {packing}")
-                        }
+                    )
+                    .into();
+                } else if collapsed_heatmap {
+                    self.probe_text = format!(
+                        "{} · {} · t={} · {} · {}{pack}",
+                        plot.style.title,
+                        t("plot.collapsed_1d", self.locale),
+                        plot.time_index,
+                        units,
+                        format!("len {}", array.len()),
                     )
                     .into();
                 } else {
                     self.probe_text = format!(
-                        "{} · len {} · {} · t={} · {units}{}",
+                        "{} · len {} · {} · t={} · {units}{pack}",
                         plot.style.title,
                         array.len(),
                         plot.kind.as_str(),
                         plot.time_index,
-                        if packing.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" · {packing}")
-                        }
                     )
                     .into();
                 }
@@ -407,21 +425,24 @@ impl StudioApp {
         };
         let view = self.interaction.view.as_ref();
         let units = array.units.clone().unwrap_or_default();
-        let label = match plot.kind {
-            PlotKind::Heatmap | PlotKind::Contour => {
-                HeatmapPlot::probe_with_view(array, u, v, view).map(|p| {
-                    format!(
-                        "probe x={:.4} y={:.4} [{}:{},{}] val={:.6} {units}",
-                        p.x, p.y, plot.x_axis.label, p.col, p.row, p.value
-                    )
-                })
-            }
-            PlotKind::Line | PlotKind::Scatter => LinePlot::probe(&plot, array, u).map(|p| {
+        let label = if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
+            && array.as_2d().is_some()
+        {
+            HeatmapPlot::probe_with_view(array, u, v, view).map(|p| {
+                format!(
+                    "probe x={:.4} y={:.4} [{}:{},{}] val={:.6} {units}",
+                    p.x, p.y, plot.x_axis.label, p.col, p.row, p.value
+                )
+            })
+        } else {
+            let mut line_doc = plot.clone();
+            line_doc.kind = PlotKind::Line;
+            LinePlot::probe(&line_doc, array, u).map(|p| {
                 format!(
                     "probe {}={:.4} val={:.6} {units} [i={}]",
                     plot.x_axis.label, p.x, p.value, p.index
                 )
-            }),
+            })
         };
         if let Some(text) = label {
             self.interaction.probe.active = true;

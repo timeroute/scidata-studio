@@ -44,9 +44,33 @@ pub fn sync_axes_from_array(doc: &mut PlotDocument, array: &DataArray) {
             doc.y_axis = y;
         }
         PlotKind::Heatmap | PlotKind::Contour => {
+            // Rank collapsed by slicing: treat as a 1-D profile axes.
+            if array.rank() < 2 {
+                let x_coord = array.coordinates.first();
+                if let Some(c) = x_coord {
+                    let mut axis = AxisSpec::auto(c.name.clone());
+                    if let Some(u) = &c.units {
+                        axis = axis.with_units(u.clone());
+                    }
+                    if let (Some(lo), Some(hi)) = (
+                        c.values.iter().copied().reduce(f64::min),
+                        c.values.iter().copied().reduce(f64::max),
+                    ) {
+                        axis.min = Some(lo);
+                        axis.max = Some(hi);
+                    }
+                    doc.x_axis = axis;
+                }
+                let mut y = AxisSpec::auto(array.variable.clone());
+                if let Some(u) = y_units {
+                    y = y.with_units(u);
+                }
+                doc.y_axis = y;
+                return;
+            }
             // Free axes after slice: [y, x] for typical 2D fields.
             let y_coord = array.coordinates.first();
-            let x_coord = array.coordinates.get(1).or_else(|| array.coordinates.first());
+            let x_coord = array.coordinates.get(1);
             if let Some(c) = x_coord {
                 let mut axis = AxisSpec::auto(c.name.clone());
                 if let Some(u) = &c.units {
@@ -75,7 +99,6 @@ pub fn sync_axes_from_array(doc: &mut PlotDocument, array: &DataArray) {
                 }
                 doc.y_axis = axis;
             }
-            // Color scale label carries variable units via style title; keep y as spatial.
             let _ = y_units;
         }
     }
