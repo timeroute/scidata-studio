@@ -10,6 +10,7 @@ use data_core::{
 };
 use data_processing::slice_buffer;
 use format_api::{FormatError, FormatReader, FormatResult};
+use grib::codetables::{CodeTable4_2, Lookup};
 use grib::{Grib2SubmessageDecoder, LatLons};
 
 pub struct GribReader;
@@ -57,14 +58,16 @@ impl FormatReader for GribReader {
                 break;
             }
             let name = format!("msg_{:04}", i + 1);
-            let (ny, nx) = latlon_shape(&submessage).unwrap_or((1, 1));
+            let (ny, nx) = message_shape(&submessage).unwrap_or((1, 1));
             let mut meta = VariableMetadata::new(
                 name.clone(),
                 DType::F32,
                 vec!["y".into(), "x".into()],
                 vec![ny, nx],
             );
-            meta.long_name = Some(name.clone());
+
+            enrich_grib_metadata(&submessage, &mut meta);
+
             if !root.dimensions.iter().any(|d| d.name == "y") {
                 root.dimensions.push(Dimension::new("y", ny));
             }
@@ -119,7 +122,16 @@ impl FormatReader for GribReader {
             .nth(msg_no.saturating_sub(1))
             .ok_or_else(|| FormatError::Message(format!("GRIB message {msg_no} not found")))?;
 
-        let (ny, nx) = latlon_shape(&submessage).unwrap_or((variable.shape[0], variable.shape.get(1).copied().unwrap_or(1)));
+        let (ny, nx) = message_shape(&submessage).unwrap_or((
+            variable.shape[0],
+            variable.shape.get(1).copied().unwrap_or(1),
+        ));
+        let coords = latlon_coordinate_axes(&submessage, &[ny, nx]);
+        let mut meta = variable.clone();
+        if meta.long_name.is_none() {
+            enrich_grib_metadata(&submessage, &mut meta);
+        }
+
         let decoder = Grib2SubmessageDecoder::from(submessage)
             .map_err(|e| FormatError::Message(e.to_string()))?;
         let values: Vec<f64> = decoder
@@ -133,20 +145,24 @@ impl FormatReader for GribReader {
         } else {
             vec![1, values.len().max(1)]
         };
-        let coords = vec![
-            CoordinateAxis {
-                name: "y".into(),
-                values: (0..shape[0]).map(|i| i as f64).collect(),
-                units: None,
-            },
-            CoordinateAxis {
-                name: "x".into(),
-                values: (0..shape[1]).map(|i| i as f64).collect(),
-                units: None,
-            },
-        ];
 
-        let mut meta = variable.clone();
+        let coords = coords.filter(|c| {
+            c.len() == 2 && c[0].values.len() == shape[0] && c[1].values.len() == shape[1]
+        }).unwrap_or_else(|| {
+            vec![
+                CoordinateAxis {
+                    name: "y".into(),
+                    values: (0..shape[0]).map(|i| i as f64).collect(),
+                    units: None,
+                },
+                CoordinateAxis {
+                    name: "x".into(),
+                    values: (0..shape[1]).map(|i| i as f64).collect(),
+                    units: None,
+                },
+            ]
+        });
+
         meta.shape = shape.clone();
         meta.dimensions = vec!["y".into(), "x".into()];
 
@@ -163,18 +179,134 @@ impl FormatReader for GribReader {
     }
 }
 
+fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMetadata) {
+    let discipline = sub.indicator().discipline;
+    meta.attributes
+        .insert("discipline".into(), AttributeValue::Int(i64::from(discipline)));
+
+    let category = sub.prod_def().parameter_category();
+    let parameter = sub.prod_def().parameter_number();
+
+    if let (Some(category), Some(parameter)) = (category, parameter) {
+        meta.attributes.insert(
+            "parameter_category".into(),
+            AttributeValue::Int(i64::from(category)),
+        );
+        meta.attributes.insert(
+            "parameter_number".into(),
+            AttributeValue::Int(i64::from(parameter)),
+        );
+
+        // grib cookbook: CodeTable4_2(discipline, category).lookup(parameter)
+        let looked_up = CodeTable4_2::new(discipline, category).lookup(usize::from(parameter));
+        let desc = looked_up.to_string();
+        if !desc.is_empty() && !desc.starts_with("code '") {
+            meta.long_name = Some(desc.clone());
+            meta.standard_name = Some(desc);
+        } else {
+            let fallback = format!("discipline={discipline}/category={category}/number={parameter}");
+            meta.long_name = Some(fallback.clone());
+            meta.standard_name = Some(fallback);
+            meta.attributes
+                .insert("parameter_name".into(), AttributeValue::Text(looked_up.to_string()));
+        }
+    } else if meta.long_name.is_none() {
+        meta.long_name = Some(meta.name.clone());
+    }
+
+    if let Some(ft) = sub.prod_def().forecast_time() {
+        meta.attributes
+            .insert("forecast_time".into(), AttributeValue::Text(ft.to_string()));
+        meta.attributes.insert(
+            "forecast_time_value".into(),
+            AttributeValue::Int(i64::from(ft.value)),
+        );
+    }
+
+    if let Some((first, second)) = sub.prod_def().fixed_surfaces() {
+        let level = first.value();
+        if level.is_finite() {
+            meta.attributes
+                .insert("level".into(), AttributeValue::Float(level));
+        }
+        if let Some(unit) = first.unit() {
+            meta.attributes
+                .insert("level_units".into(), AttributeValue::Text(unit.to_string()));
+        }
+        let (stype, _, _) = first.describe();
+        meta.attributes
+            .insert("level_type".into(), AttributeValue::Text(stype));
+
+        let level2 = second.value();
+        if level2.is_finite() {
+            meta.attributes
+                .insert("level2".into(), AttributeValue::Float(level2));
+        }
+    }
+}
+
+fn message_shape<R>(sub: &grib::SubMessage<'_, R>) -> Option<(usize, usize)> {
+    // Prefer explicit grid template shape: (ni, nj) → (ny, nx) = (nj, ni).
+    if let Ok((ni, nj)) = sub.grid_shape() {
+        if ni > 0 && nj > 0 {
+            return Some((nj, ni));
+        }
+    }
+    latlon_shape(sub)
+}
+
 fn latlon_shape<R>(sub: &grib::SubMessage<'_, R>) -> Option<(usize, usize)> {
-    // Count grid points from lat/lon iterator when available.
     let latlons = sub.latlons().ok()?;
     let n = latlons.count();
     if n == 0 {
         return None;
     }
-    // Prefer a square-ish factorization when template shape is unavailable.
     let side = (n as f64).sqrt().round() as usize;
     if side * side == n {
         Some((side, side))
     } else {
         Some((1, n))
     }
+}
+
+/// Build lat/lon coordinate axes from `latlons()` when the point count matches the 2D shape.
+fn latlon_coordinate_axes<R>(
+    sub: &grib::SubMessage<'_, R>,
+    shape: &[usize],
+) -> Option<Vec<CoordinateAxis>> {
+    if shape.len() != 2 {
+        return None;
+    }
+    let ny = shape[0];
+    let nx = shape[1];
+    let expected = ny.checked_mul(nx)?;
+
+    let points: Vec<(f64, f64)> = sub.latlons().ok()?.collect();
+    if points.len() != expected {
+        return None;
+    }
+
+    // Assume i (x/lon) varies fastest: index = j * nx + i.
+    let mut lats = Vec::with_capacity(ny);
+    let mut lons = Vec::with_capacity(nx);
+    for j in 0..ny {
+        lats.push(points[j * nx].0);
+    }
+    for i in 0..nx {
+        lons.push(points[i].1);
+    }
+
+    // Sanity: first row should share roughly constant lat when regular.
+    Some(vec![
+        CoordinateAxis {
+            name: "y".into(),
+            values: lats,
+            units: Some("degrees_north".into()),
+        },
+        CoordinateAxis {
+            name: "x".into(),
+            values: lons,
+            units: Some("degrees_east".into()),
+        },
+    ])
 }
