@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Standard workbench layout with Data / Plot tabs, Settings dialog (language, theme, version)
-- Progressive workflow: empty start, import to parse fields, plot only on demand
+- Scientific console UI: branded empty hero, teal instrument palette, Catalog / Inspect / Visualize workflow
+- Settings dialog (language, theme, version); progressive open → inspect → plot-on-demand flow
 - Optional `netcdf` / `hdf5` Cargo features (default on); Demo + GRIB always available
 - Windows / macOS local build notes and GitHub Actions CI (`ubuntu` / `macos` / `windows`, compile only — no versioned releases yet)
 - Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts

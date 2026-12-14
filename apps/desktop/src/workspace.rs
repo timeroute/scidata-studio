@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use app_core::AppSession;
-use data_core::{DatasetId, DimSel};
+use data_core::{DatasetId, DimSel, VariableMetadata};
 use gpui_kit::component::{
-    ActiveTheme, IconName, StyledExt as _, Theme, ThemeMode,
+    ActiveTheme, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
     label::Label,
 };
@@ -27,6 +27,57 @@ enum MainTab {
     #[default]
     Data,
     Plot,
+}
+
+/// Instrument-console palette (teal / slate — not purple). Hex RGB values for `rgb()`.
+struct ConsoleColors {
+    accent: u32,
+    accent_soft: u32,
+    ink: u32,
+    muted: u32,
+    panel: u32,
+    canvas: u32,
+    hero_a: u32,
+    hero_b: u32,
+    grid: u32,
+}
+
+impl ConsoleColors {
+    fn for_theme(dark: bool) -> Self {
+        if dark {
+            Self {
+                accent: 0x2dd4bf,
+                accent_soft: 0x134e4a,
+                ink: 0xe2e8f0,
+                muted: 0x94a3b8,
+                panel: 0x0f172a,
+                canvas: 0x080c16,
+                hero_a: 0x08121c,
+                hero_b: 0x0c2a30,
+                grid: 0x115e59,
+            }
+        } else {
+            Self {
+                accent: 0x0d9488,
+                accent_soft: 0xccfbf1,
+                ink: 0x0f172a,
+                muted: 0x64748b,
+                panel: 0xf8fafc,
+                canvas: 0xf1f5f9,
+                hero_a: 0xecfdf5,
+                hero_b: 0xe0f2fe,
+                grid: 0x99f6e4,
+            }
+        }
+    }
+
+    fn accent_rgb(&self) -> gpui_kit::Rgba {
+        rgb(self.accent)
+    }
+
+    fn to_rgb(c: u32) -> gpui_kit::Rgba {
+        rgb(c)
+    }
 }
 
 pub struct StudioApp {
@@ -94,7 +145,9 @@ impl StudioApp {
         {
             self.probe_text = t("plot.probe_hint", self.locale).into();
         }
-        self.session.set_status(t("status.ready", self.locale));
+        if self.session.datasets().is_empty() {
+            self.session.set_status(t("status.ready", self.locale));
+        }
         cx.notify();
     }
 
@@ -119,14 +172,14 @@ impl StudioApp {
     fn sync_plot_chrome(&mut self, plot: &mut plot_core::PlotDocument, cx: &App) {
         let dark = cx.theme().is_dark();
         plot.style.background = if dark {
-            [18, 22, 28, 255]
+            [8, 12, 22, 255]
         } else {
             [248, 250, 252, 255]
         };
         plot.style.line_color = if dark {
-            [79, 195, 247, 255]
+            [45, 212, 191, 255]
         } else {
-            [2, 132, 199, 255]
+            [13, 148, 136, 255]
         };
         if let Some(active) = self.session.active_plot_mut() {
             active.style.background = plot.style.background;
@@ -261,7 +314,7 @@ impl StudioApp {
     }
 
     fn plot_selected(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
-        let locale = self.locale();
+        let locale = self.locale;
         let Some(ds) = self.selected_dataset else {
             self.error = t("error.select_dataset", locale).into();
             cx.notify();
@@ -298,7 +351,7 @@ impl StudioApp {
     }
 
     fn export_active(&mut self, cx: &mut Context<Self>) {
-        let locale = self.locale();
+        let locale = self.locale;
         let Some(plot) = self.session.active_plot().cloned() else {
             self.error = t("error.no_plot", locale).into();
             cx.notify();
@@ -352,20 +405,18 @@ impl StudioApp {
         }
         cx.notify();
     }
-
-    fn locale(&self) -> Locale {
-        self.locale
-    }
 }
 
 impl Render for StudioApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+        let colors = ConsoleColors::for_theme(cx.theme().is_dark());
         let locale = self.locale;
         let language_pref = self.language_pref;
         let theme_pref = self.theme_pref;
         let settings_open = self.settings_open;
         let main_tab = self.main_tab;
+        let empty = self.session.datasets().is_empty();
+
         let datasets: Vec<(DatasetId, String, String)> = self
             .session
             .datasets()
@@ -402,7 +453,7 @@ impl Render for StudioApp {
                     p.kind.as_str(),
                     p.variable,
                     p.time_index,
-                    if theme.is_dark() { "dark" } else { "light" }
+                    if cx.theme().is_dark() { "d" } else { "l" }
                 )
             })
             .unwrap_or_else(|| "none".into());
@@ -410,7 +461,6 @@ impl Render for StudioApp {
             .as_ref()
             .map(|p| p.selection.dims.clone())
             .unwrap_or_default();
-
         let dataset_summary = selected_ds.and_then(|id| {
             self.session.dataset(id).map(|d| {
                 (
@@ -434,66 +484,51 @@ impl Render for StudioApp {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .child(toolbar(locale, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar(
-                        locale,
-                        &datasets,
-                        &variables,
-                        selected_ds,
-                        selected_var.as_deref(),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .child(main_tabs(locale, main_tab, cx))
-                            .child(match main_tab {
-                                MainTab::Data => data_pane(
-                                    locale,
-                                    dataset_summary,
-                                    variable_meta.as_ref(),
-                                    cx,
-                                )
-                                .into_any_element(),
-                                MainTab::Plot => plot_pane(
-                                    locale,
-                                    plot_image,
-                                    plot_epoch,
-                                    probe,
-                                    error.clone(),
-                                    cx,
-                                )
-                                .into_any_element(),
-                            }),
-                    )
-                    .child(inspector(
-                        locale,
-                        variable_meta.as_ref(),
-                        active_plot.as_ref(),
-                        &dims,
-                        cx,
-                    )),
-            )
-            .child(status_bar(locale, &status, &error, cx))
+            .bg(ConsoleColors::to_rgb(colors.canvas))
+            .text_color(ConsoleColors::to_rgb(colors.ink))
+            .child(chrome_bar(locale, empty, &colors, cx))
+            .child(if empty {
+                hero_empty(locale, &colors, cx).into_any_element()
+            } else {
+                workbench(
+                    locale,
+                    main_tab,
+                    &colors,
+                    &datasets,
+                    &variables,
+                    selected_ds,
+                    selected_var.as_deref(),
+                    dataset_summary,
+                    variable_meta.as_ref(),
+                    plot_image,
+                    plot_epoch,
+                    probe,
+                    error.clone(),
+                    active_plot.as_ref(),
+                    &dims,
+                    cx,
+                )
+                .into_any_element()
+            })
+            .child(status_bar(locale, &status, &error, &colors, cx))
             .when(settings_open, |el| {
-                el.child(settings_overlay(locale, language_pref, theme_pref, cx))
+                el.child(settings_overlay(
+                    locale,
+                    language_pref,
+                    theme_pref,
+                    &colors,
+                    cx,
+                ))
             })
     }
 }
 
-fn toolbar(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
+fn chrome_bar(
+    locale: Locale,
+    empty: bool,
+    colors: &ConsoleColors,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -503,72 +538,74 @@ fn toolbar(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
         .py_2()
         .border_b_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
+        .bg(ConsoleColors::to_rgb(colors.panel))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_0()
-                .child(Label::new(APP_NAME).font_semibold())
-                .child(
-                    Label::new(app_tagline(locale))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
-                ),
-        )
-        .child(div().w(px(12.)))
-        .child(
-            div()
-                .flex()
+                .flex_row()
                 .items_center()
-                .gap_1()
+                .gap_2()
                 .child(
-                    Label::new(t("menu.file", locale))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
+                    div()
+                        .w(px(10.))
+                        .h(px(10.))
+                        .rounded_full()
+                        .bg(colors.accent_rgb()),
                 )
                 .child(
-                    Button::new("open")
-                        .label(t("action.open", locale))
-                        .icon(IconName::FolderOpen)
-                        .primary()
-                        .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Label::new(t("menu.view", locale))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    Button::new("heatmap")
-                        .label(t("action.heatmap", locale))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.plot_selected(PlotKind::Heatmap, cx)
-                        })),
-                )
-                .child(
-                    Button::new("line")
-                        .label(t("action.line", locale))
-                        .on_click(cx.listener(|this, _, _, cx| this.plot_selected(PlotKind::Line, cx))),
-                )
-                .child(
-                    Button::new("export")
-                        .label(t("action.export", locale))
-                        .icon(IconName::HardDrive)
-                        .on_click(cx.listener(|this, _, _, cx| this.export_active(cx))),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(Label::new(APP_NAME).font_semibold().text_sm())
+                        .when(!empty, |el| {
+                            el.child(
+                                Label::new(app_tagline(locale))
+                                    .text_xs()
+                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
+                            )
+                        }),
                 ),
         )
         .child(div().flex_1())
+        .when(!empty, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("heatmap")
+                            .label(t("action.heatmap", locale))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.plot_selected(PlotKind::Heatmap, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("line")
+                            .label(t("action.line", locale))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.plot_selected(PlotKind::Line, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("export")
+                            .label(t("action.export", locale))
+                            .icon(IconName::HardDrive)
+                            .on_click(cx.listener(|this, _, _, cx| this.export_active(cx))),
+                    ),
+            )
+        })
+        .child(
+            Button::new("open")
+                .label(t("action.open", locale))
+                .icon(IconName::FolderOpen)
+                .primary()
+                .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+        )
         .child(
             Button::new("settings")
-                .label(t("action.settings", locale))
                 .icon(IconName::Settings)
+                .ghost()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.settings_open = true;
                     cx.notify();
@@ -576,56 +613,203 @@ fn toolbar(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
         )
 }
 
-fn main_tabs(
+fn hero_empty(
     locale: Locale,
-    active: MainTab,
+    colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let tab = |id: &'static str, label: String, selected: bool, target: MainTab, cx: &mut Context<StudioApp>| {
-        let accent = cx.theme().accent;
-        Button::new(id)
-            .label(label)
-            .when(selected, |b| b.primary())
-            .when(!selected, |b| b.ghost())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.main_tab = target;
-                cx.notify();
-            }))
-            .border_b_2()
-            .border_color(if selected {
-                accent
-            } else {
-                gpui_kit::transparent_black()
-            })
-    };
+    div()
+        .relative()
+        .flex()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .bg(ConsoleColors::to_rgb(colors.hero_a))
+        // Atmospheric wash
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(ConsoleColors::to_rgb(colors.hero_b))
+                .opacity(0.55),
+        )
+        // Soft lattice suggesting scientific arrays (decorative only).
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .py_16()
+                .px_12()
+                .opacity(0.22)
+                .children((0..5).map(|_| {
+                    div()
+                        .w_full()
+                        .h(px(1.))
+                        .bg(ConsoleColors::to_rgb(colors.grid))
+                })),
+        )
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_5()
+                .px_8()
+                .max_w(px(720.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .h(px(14.))
+                                .rounded_sm()
+                                .bg(colors.accent_rgb()),
+                        )
+                        .child(
+                            Label::new(t("browse.hero", locale))
+                                .text_3xl()
+                                .font_semibold()
+                                .text_color(ConsoleColors::to_rgb(colors.ink)),
+                        ),
+                )
+                .child(
+                    Label::new(t("browse.sub", locale))
+                        .text_base()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Button::new("hero-open")
+                        .label(t("action.open", locale))
+                        .icon(IconName::FolderOpen)
+                        .primary()
+                        .large()
+                        .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
+                )
+                .child(
+                    div()
+                        .mt_4()
+                        .flex()
+                        .flex_row()
+                        .gap_3()
+                        .children(
+                            [
+                                ("browse.step1", "browse.step1.desc"),
+                                ("browse.step2", "browse.step2.desc"),
+                                ("browse.step3", "browse.step3.desc"),
+                            ]
+                            .into_iter()
+                            .map(|(title, desc)| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .w(px(180.))
+                                    .p_3()
+                                    .rounded_lg()
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(ConsoleColors::to_rgb(colors.panel).opacity(0.85))
+                                    .child(
+                                        Label::new(t(title, locale))
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(colors.accent_rgb()),
+                                    )
+                                    .child(
+                                        Label::new(t(desc, locale))
+                                            .text_xs()
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    )
+                            }),
+                        ),
+                ),
+        )
+}
 
+fn workbench(
+    locale: Locale,
+    main_tab: MainTab,
+    colors: &ConsoleColors,
+    datasets: &[(DatasetId, String, String)],
+    variables: &[(String, String, String)],
+    selected_ds: Option<DatasetId>,
+    selected_var: Option<&str>,
+    dataset_summary: Option<(String, String, String, usize)>,
+    variable_meta: Option<&VariableMetadata>,
+    plot_image: Option<Arc<RenderImage>>,
+    plot_epoch: String,
+    probe: SharedString,
+    error: SharedString,
+    active_plot: Option<&plot_core::PlotDocument>,
+    dims: &[(String, DimSel)],
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
-        .items_center()
-        .gap_1()
-        .px_3()
-        .pt_2()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(tab(
-            "tab-data",
-            t("panel.browse", locale),
-            active == MainTab::Data,
-            MainTab::Data,
+        .flex_1()
+        .min_h_0()
+        .child(catalog_rail(
+            locale,
+            colors,
+            datasets,
+            variables,
+            selected_ds,
+            selected_var,
             cx,
         ))
-        .child(tab(
-            "tab-plot",
-            t("panel.plot", locale),
-            active == MainTab::Plot,
-            MainTab::Plot,
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(segmented_tabs(locale, main_tab, colors, cx))
+                .child(match main_tab {
+                    MainTab::Data => inspect_pane(
+                        locale,
+                        colors,
+                        dataset_summary,
+                        variable_meta,
+                        cx,
+                    )
+                    .into_any_element(),
+                    MainTab::Plot => visualize_pane(
+                        locale,
+                        colors,
+                        plot_image,
+                        plot_epoch,
+                        probe,
+                        error,
+                        cx,
+                    )
+                    .into_any_element(),
+                }),
+        )
+        .child(inspector_rail(
+            locale,
+            colors,
+            variable_meta,
+            active_plot,
+            dims,
             cx,
         ))
 }
 
-fn sidebar(
+fn catalog_rail(
     locale: Locale,
+    colors: &ConsoleColors,
     datasets: &[(DatasetId, String, String)],
     variables: &[(String, String, String)],
     selected_ds: Option<DatasetId>,
@@ -635,59 +819,50 @@ fn sidebar(
     div()
         .flex()
         .flex_col()
-        .w(px(280.))
+        .w(px(292.))
         .min_h_0()
         .border_r_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
-        .child(section_header(t("panel.datasets", locale), cx))
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .child(rail_label(t("panel.catalog", locale), colors))
+        .child(rail_label(t("panel.datasets", locale), colors))
         .child(
-            div().flex().flex_col().p_2().gap_1().children(
-                if datasets.is_empty() {
-                    vec![Label::new(t("browse.empty", locale))
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .into_any_element()]
-                } else {
-                    datasets
-                        .iter()
-                        .map(|(id, name, format)| {
-                            let id = *id;
-                            let selected = selected_ds == Some(id);
-                            let accent = cx.theme().accent.opacity(0.18);
-                            let hover = cx.theme().accent.opacity(0.10);
+            div()
+                .flex()
+                .flex_col()
+                .p_2()
+                .gap_1()
+                .children(datasets.iter().map(|(id, name, format)| {
+                    let id = *id;
+                    let selected = selected_ds == Some(id);
+                    div()
+                        .id(ElementId::Name(format!("ds-{id}").into()))
+                        .px_2()
+                        .py_2()
+                        .rounded_md()
+                        .when(selected, |el| el.bg(ConsoleColors::to_rgb(colors.accent_soft)))
+                        .hover(|el| el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.65)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected_dataset = Some(id);
+                            this.selected_variable = this.session.dataset(id).and_then(|d| {
+                                d.variables().first().map(|v| v.name.clone())
+                            });
+                            this.main_tab = MainTab::Data;
+                            cx.notify();
+                        }))
+                        .child(
                             div()
-                                .id(ElementId::Name(format!("ds-{id}").into()))
-                                .px_2()
-                                .py_1p5()
-                                .rounded_md()
-                                .when(selected, |el| el.bg(accent))
-                                .hover(|el| el.bg(hover))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.selected_dataset = Some(id);
-                                    this.selected_variable = this
-                                        .session
-                                        .dataset(id)
-                                        .and_then(|d| {
-                                            d.variables().first().map(|v| v.name.clone())
-                                        });
-                                    this.main_tab = MainTab::Data;
-                                    cx.notify();
-                                }))
-                                .child(Label::new(name.clone()))
-                                .child(
-                                    Label::new(format.clone())
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground),
-                                )
-                                .into_any_element()
-                        })
-                        .collect()
-                },
-            ),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(Label::new(name.clone()).text_sm().font_semibold())
+                                .child(format_pill(format.clone(), colors)),
+                        )
+                })),
         )
-        .child(section_header(t("panel.variables", locale), cx))
+        .child(rail_label(t("panel.variables", locale), colors))
         .child(
             div()
                 .flex()
@@ -695,54 +870,133 @@ fn sidebar(
                 .flex_1()
                 .min_h_0()
                 .p_2()
-                .gap_1()
+                .gap_0p5()
                 .overflow_hidden()
                 .children(variables.iter().map(|(name, long, shape)| {
                     let selected = selected_var == Some(name.as_str());
                     let name_owned = name.clone();
-                    let accent = cx.theme().accent.opacity(0.18);
-                    let hover = cx.theme().accent.opacity(0.10);
                     div()
                         .id(ElementId::Name(format!("var-{name}").into()))
                         .px_2()
                         .py_1p5()
                         .rounded_md()
-                        .when(selected, |el| el.bg(accent))
-                        .hover(|el| el.bg(hover))
+                        .when(selected, |el| {
+                            el.bg(ConsoleColors::to_rgb(colors.accent_soft))
+                                .border_l_2()
+                                .border_color(colors.accent_rgb())
+                        })
+                        .hover(|el| el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.55)))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_variable = Some(name_owned.clone());
                             this.main_tab = MainTab::Data;
                             cx.notify();
                         }))
-                        .child(Label::new(long.clone()))
+                        .child(Label::new(long.clone()).text_sm())
                         .child(
                             Label::new(format!("{name}  {shape}"))
                                 .text_xs()
-                                .text_color(cx.theme().muted_foreground),
+                                .font_family(SharedString::from("monospace"))
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
                         )
                 })),
         )
 }
 
-fn section_header(title: String, cx: &mut Context<StudioApp>) -> impl IntoElement {
+fn format_pill(format: String, colors: &ConsoleColors) -> impl IntoElement {
+    div()
+        .px_1p5()
+        .py_0p5()
+        .rounded_sm()
+        .bg(ConsoleColors::to_rgb(colors.accent_soft))
+        .child(
+            Label::new(format)
+                .text_xs()
+                .font_semibold()
+                .text_color(colors.accent_rgb()),
+        )
+}
+
+fn rail_label(title: String, colors: &ConsoleColors) -> impl IntoElement {
     div()
         .px_3()
         .py_2()
         .border_b_1()
-        .border_color(cx.theme().border)
+        .border_color(rgb(0x000000).opacity(0.06))
         .child(
-            Label::new(title)
+            Label::new(title.to_ascii_uppercase())
                 .text_xs()
                 .font_semibold()
-                .text_color(cx.theme().muted_foreground),
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
         )
 }
 
-fn data_pane(
+fn segmented_tabs(
     locale: Locale,
+    active: MainTab,
+    colors: &ConsoleColors,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let seg = |id: &'static str,
+               label: String,
+               selected: bool,
+               target: MainTab,
+               colors: &ConsoleColors,
+               cx: &mut Context<StudioApp>| {
+        Button::new(id)
+            .label(label)
+            .when(selected, |b| b.primary())
+            .when(!selected, |b| b.ghost())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.main_tab = target;
+                cx.notify();
+            }))
+            .rounded_md()
+            .when(selected, |b| b.bg(colors.accent_rgb()))
+    };
+
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_1()
+                .p_1()
+                .rounded_lg()
+                .bg(ConsoleColors::to_rgb(colors.canvas))
+                .child(seg(
+                    "tab-data",
+                    t("panel.browse", locale),
+                    active == MainTab::Data,
+                    MainTab::Data,
+                    colors,
+                    cx,
+                ))
+                .child(seg(
+                    "tab-plot",
+                    t("panel.plot", locale),
+                    active == MainTab::Plot,
+                    MainTab::Plot,
+                    colors,
+                    cx,
+                )),
+        )
+}
+
+fn inspect_pane(
+    locale: Locale,
+    colors: &ConsoleColors,
     dataset: Option<(String, String, String, usize)>,
-    variable: Option<&data_core::VariableMetadata>,
+    variable: Option<&VariableMetadata>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
@@ -750,12 +1004,13 @@ fn data_pane(
         .flex_col()
         .flex_1()
         .min_h_0()
-        .p_4()
+        .p_5()
         .gap_4()
+        .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
             Label::new(t("browse.hint", locale))
                 .text_sm()
-                .text_color(cx.theme().muted_foreground),
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
         )
         .child(match dataset {
             None => div()
@@ -765,51 +1020,44 @@ fn data_pane(
                 .justify_center()
                 .child(
                     Label::new(t("browse.empty", locale))
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .into_any_element(),
             Some((name, format, source, n_vars)) => div()
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(info_card(
+                .child(meta_sheet(
                     t("panel.dataset_info", locale),
                     vec![
                         (t("meta.name", locale), name),
                         (t("meta.format", locale), format),
                         (t("meta.path", locale), source),
-                        (
-                            t("panel.variables", locale),
-                            n_vars.to_string(),
-                        ),
+                        (t("panel.variables", locale), n_vars.to_string()),
                     ],
+                    colors,
                     cx,
                 ))
                 .child(match variable {
-                    Some(v) => info_card(
+                    Some(v) => meta_sheet(
                         t("panel.variable_info", locale),
                         vec![
                             (t("meta.name", locale), v.name.clone()),
-                            (t("meta.dtype", locale), v.dtype.to_string()),
+                            (
+                                t("meta.dtype", locale),
+                                v.dtype.to_string(),
+                            ),
                             (t("meta.shape", locale), format!("{:?}", v.shape)),
                             (
                                 t("meta.units", locale),
                                 v.units.clone().unwrap_or_else(|| "—".into()),
                             ),
                             (t("meta.dims", locale), v.dimensions.join(", ")),
-                            (
-                                t("meta.fill", locale),
-                                format!("{:?}", v.fill_value),
-                            ),
-                            (
-                                t("meta.scale", locale),
-                                format!("{:?}", v.scale_factor),
-                            ),
-                            (
-                                t("meta.offset", locale),
-                                format!("{:?}", v.add_offset),
-                            ),
+                            (t("meta.fill", locale), format!("{:?}", v.fill_value)),
+                            (t("meta.scale", locale), format!("{:?}", v.scale_factor)),
+                            (t("meta.offset", locale), format!("{:?}", v.add_offset)),
                         ],
+                        colors,
                         cx,
                     )
                     .into_any_element(),
@@ -819,38 +1067,64 @@ fn data_pane(
         })
 }
 
-fn info_card(
+fn meta_sheet(
     title: String,
     rows: Vec<(String, String)>,
+    colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded_lg()
+        .gap_0()
+        .rounded_xl()
         .border_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
-        .child(Label::new(title).font_semibold())
-        .children(rows.into_iter().map(|(k, v)| {
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .overflow_hidden()
+        .child(
+            div()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.45))
+                .child(
+                    Label::new(title)
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(colors.accent_rgb()),
+                ),
+        )
+        .children(rows.into_iter().enumerate().map(|(i, (k, v))| {
             div()
                 .flex()
                 .flex_row()
-                .gap_3()
+                .items_start()
+                .gap_4()
+                .px_4()
+                .py_2()
+                .when(i % 2 == 1, |el| {
+                    el.bg(ConsoleColors::to_rgb(colors.canvas).opacity(0.55))
+                })
                 .child(
                     Label::new(k)
                         .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .w(px(96.)),
+                        .w(px(110.))
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
-                .child(Label::new(v).text_sm())
+                .child(
+                    Label::new(v)
+                        .text_sm()
+                        .font_family(SharedString::from("monospace"))
+                        .flex_1(),
+                )
         }))
 }
 
-fn plot_pane(
+fn visualize_pane(
     locale: Locale,
+    colors: &ConsoleColors,
     plot_image: Option<Arc<RenderImage>>,
     plot_epoch: String,
     probe: SharedString,
@@ -858,16 +1132,12 @@ fn plot_pane(
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let has_error = !error.is_empty();
-    let plot_bg = if cx.theme().is_dark() {
-        rgb(0x0B0E12)
-    } else {
-        rgb(0xF4F7FB)
-    };
     div()
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
+        .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
             div()
                 .flex()
@@ -878,6 +1148,13 @@ fn plot_pane(
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border)
+                .bg(ConsoleColors::to_rgb(colors.panel))
+                .child(
+                    Label::new(t("panel.plot", locale))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
                 .child(div().flex_1())
                 .child(
                     Button::new("time-prev")
@@ -895,25 +1172,27 @@ fn plot_pane(
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .items_center()
-                .justify_center()
-                .p_3()
+                .p_4()
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .size_full()
-                        .rounded_lg()
+                        .rounded_xl()
                         .border_1()
                         .border_color(cx.theme().border)
-                        .bg(plot_bg)
+                        .bg(ConsoleColors::to_rgb(if cx.theme().is_dark() {
+                            colors.hero_a
+                        } else {
+                            colors.panel
+                        }))
                         .overflow_hidden()
                         .child(
                             div()
                                 .id(ElementId::Name(format!("plot-frame-{plot_epoch}").into()))
                                 .flex_1()
                                 .min_h_0()
-                                .p_2()
+                                .p_3()
                                 .child(match plot_image {
                                     Some(image) => gpui_kit::img(image)
                                         .object_fit(ObjectFit::Contain)
@@ -921,12 +1200,21 @@ fn plot_pane(
                                         .into_any_element(),
                                     None => div()
                                         .flex()
+                                        .flex_col()
                                         .size_full()
                                         .items_center()
                                         .justify_center()
+                                        .gap_2()
                                         .child(
                                             Label::new(t("plot.empty", locale))
-                                                .text_color(cx.theme().muted_foreground),
+                                                .text_lg()
+                                                .font_semibold()
+                                                .text_color(ConsoleColors::to_rgb(colors.ink)),
+                                        )
+                                        .child(
+                                            Label::new(t("plot.empty.hint", locale))
+                                                .text_sm()
+                                                .text_color(ConsoleColors::to_rgb(colors.muted)),
                                         )
                                         .into_any_element(),
                                 }),
@@ -937,7 +1225,12 @@ fn plot_pane(
                                 .py_2()
                                 .border_t_1()
                                 .border_color(cx.theme().border)
-                                .child(Label::new(probe).text_xs()),
+                                .child(
+                                    Label::new(probe)
+                                        .text_xs()
+                                        .font_family(SharedString::from("monospace"))
+                                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                ),
                         ),
                 ),
         )
@@ -952,9 +1245,10 @@ fn plot_pane(
         })
 }
 
-fn inspector(
+fn inspector_rail(
     locale: Locale,
-    variable: Option<&data_core::VariableMetadata>,
+    colors: &ConsoleColors,
+    variable: Option<&VariableMetadata>,
     plot: Option<&plot_core::PlotDocument>,
     dims: &[(String, DimSel)],
     cx: &mut Context<StudioApp>,
@@ -962,34 +1256,37 @@ fn inspector(
     div()
         .flex()
         .flex_col()
-        .w(px(300.))
+        .w(px(280.))
         .min_h_0()
         .border_l_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
-        .child(section_header(t("panel.inspector", locale), cx))
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .child(rail_label(t("panel.inspector", locale), colors))
         .child(
             div().flex().flex_col().gap_1().p_3().children(
                 variable
                     .map(|v| {
                         vec![
-                            format!("{}: {}", t("meta.name", locale), v.name),
-                            format!("{}: {}", t("meta.dtype", locale), v.dtype),
-                            format!("{}: {:?}", t("meta.shape", locale), v.shape),
+                            format!("{}  {}", t("meta.name", locale), v.name),
+                            format!("{}  {}", t("meta.dtype", locale), v.dtype),
+                            format!("{}  {:?}", t("meta.shape", locale), v.shape),
                             format!(
-                                "{}: {}",
+                                "{}  {}",
                                 t("meta.units", locale),
                                 v.units.clone().unwrap_or_else(|| "—".into())
                             ),
-                            format!("{}: {}", t("meta.dims", locale), v.dimensions.join(", ")),
                         ]
                     })
                     .unwrap_or_else(|| vec![t("none", locale)])
                     .into_iter()
-                    .map(|line| Label::new(line).text_xs()),
+                    .map(|line| {
+                        Label::new(line)
+                            .text_xs()
+                            .font_family(SharedString::from("monospace"))
+                    }),
             ),
         )
-        .child(section_header(t("panel.slice", locale), cx))
+        .child(rail_label(t("panel.slice", locale), colors))
         .child(
             div().flex().flex_col().gap_1().p_3().children(
                 if dims.is_empty() {
@@ -1000,7 +1297,7 @@ fn inspector(
                             let text = match sel {
                                 DimSel::All { stride } => {
                                     format!(
-                                        "{name}: {} (stride {stride})",
+                                        "{name}: {} /{stride}",
                                         t("slice.all", locale)
                                     )
                                 }
@@ -1011,13 +1308,23 @@ fn inspector(
                                     format!("{name}: [{start},{end}) /{stride}")
                                 }
                             };
-                            Label::new(text).text_xs().into_any_element()
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(ConsoleColors::to_rgb(colors.canvas))
+                                .child(
+                                    Label::new(text)
+                                        .text_xs()
+                                        .font_family(SharedString::from("monospace")),
+                                )
+                                .into_any_element()
                         })
                         .collect()
                 },
             ),
         )
-        .child(section_header(t("panel.active_plot", locale), cx))
+        .child(rail_label(t("panel.active_plot", locale), colors))
         .child(
             div().p_3().child(
                 Label::new(
@@ -1026,7 +1333,8 @@ fn inspector(
                     })
                     .unwrap_or_else(|| t("none", locale)),
                 )
-                .text_xs(),
+                .text_xs()
+                .font_family(SharedString::from("monospace")),
             ),
         )
 }
@@ -1035,6 +1343,7 @@ fn status_bar(
     locale: Locale,
     status: &str,
     error: &SharedString,
+    colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
@@ -1045,10 +1354,18 @@ fn status_bar(
         .py_1()
         .border_t_1()
         .border_color(cx.theme().border)
-        .bg(cx.theme().sidebar)
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .child(
+            div()
+                .w(px(7.))
+                .h(px(7.))
+                .rounded_full()
+                .bg(colors.accent_rgb())
+                .mr_2(),
+        )
         .child(Label::new(status.to_string()).text_xs())
         .when(!error.is_empty(), |el| {
-            el.child(div().w(px(12.))).child(
+            el.child(div().w(px(10.))).child(
                 Label::new(error.clone())
                     .text_xs()
                     .text_color(rgb(0xE11D48)),
@@ -1058,7 +1375,8 @@ fn status_bar(
         .child(
             Label::new(t("status.formats", locale))
                 .text_xs()
-                .text_color(cx.theme().muted_foreground),
+                .font_family(SharedString::from("monospace"))
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
         )
 }
 
@@ -1066,6 +1384,7 @@ fn settings_overlay(
     locale: Locale,
     language_pref: LanguagePreference,
     theme_pref: ThemePreference,
+    colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
@@ -1074,7 +1393,7 @@ fn settings_overlay(
         .flex()
         .items_center()
         .justify_center()
-        .bg(hsla(0., 0., 0., 0.45))
+        .bg(hsla(0., 0., 0., 0.5))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -1084,26 +1403,27 @@ fn settings_overlay(
         )
         .child(
             div()
-                .w(px(440.))
-                .max_h(px(560.))
+                .w(px(460.))
                 .flex()
                 .flex_col()
                 .gap_3()
-                .p_4()
+                .p_5()
                 .rounded_xl()
                 .border_1()
                 .border_color(cx.theme().border)
-                .bg(cx.theme().background)
+                .bg(ConsoleColors::to_rgb(colors.panel))
                 .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .child(Label::new(t("settings.title", locale)).font_semibold())
+                        .child(
+                            Label::new(t("settings.title", locale))
+                                .font_semibold()
+                                .text_lg(),
+                        )
                         .child(div().flex_1())
                         .child(
                             Button::new("settings-close")
@@ -1115,8 +1435,12 @@ fn settings_overlay(
                                 })),
                         ),
                 )
-                .child(Label::new(t("settings.general", locale)).text_xs().font_semibold())
-                .child(Label::new(t("settings.language", locale)).text_xs())
+                .child(
+                    Label::new(t("settings.language", locale))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
                 .child(
                     div().flex().flex_row().gap_2().children(
                         LanguagePreference::all().into_iter().map(|pref| {
@@ -1130,7 +1454,12 @@ fn settings_overlay(
                         }),
                     ),
                 )
-                .child(Label::new(t("settings.theme", locale)).text_xs())
+                .child(
+                    Label::new(t("settings.theme", locale))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
                 .child(
                     div().flex().flex_row().gap_2().children(
                         ThemePreference::all().into_iter().map(|pref| {
@@ -1153,7 +1482,12 @@ fn settings_overlay(
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(Label::new(t("settings.about", locale)).text_xs().font_semibold())
+                        .child(
+                            Label::new(t("settings.about", locale))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(colors.accent_rgb()),
+                        )
                         .child(
                             Label::new(format!(
                                 "{}: {} {}",
@@ -1161,7 +1495,8 @@ fn settings_overlay(
                                 APP_NAME,
                                 APP_VERSION
                             ))
-                            .text_sm(),
+                            .text_sm()
+                            .font_family(SharedString::from("monospace")),
                         )
                         .child(
                             Label::new(format!(
@@ -1169,7 +1504,8 @@ fn settings_overlay(
                                 t("settings.license", locale),
                                 APP_LICENSE
                             ))
-                            .text_sm(),
+                            .text_sm()
+                            .font_family(SharedString::from("monospace")),
                         )
                         .child(
                             Label::new(format!(
@@ -1185,7 +1521,7 @@ fn settings_overlay(
                                 t("settings.stack", locale)
                             ))
                             .text_sm()
-                            .text_color(cx.theme().muted_foreground),
+                            .text_color(ConsoleColors::to_rgb(colors.muted)),
                         ),
                 ),
         )
