@@ -279,7 +279,6 @@ impl AppSession {
         }
         if kind == PlotKind::Contour {
             doc.kind = PlotKind::Contour;
-            doc.style.title = format!("Contour · {variable}");
         }
         if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
             doc.x_dim = doc
