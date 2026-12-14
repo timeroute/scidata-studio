@@ -233,6 +233,53 @@ impl AppSession {
         Ok(idx)
     }
 
+    /// Best-effort min/max over the free (non-reduced) axes for every index of
+    /// the first reducing time-like dimension — used to lock heatmap color scales.
+    pub fn estimate_global_minmax(
+        &self,
+        dataset_id: DatasetId,
+        variable: &str,
+        selection: &DimensionSelection,
+    ) -> Option<(f64, f64)> {
+        let open = self.datasets.get(&dataset_id)?;
+        let meta = open.dataset.variable(variable)?;
+        let time_dim = selection.dims.iter().find(|(n, _)| {
+            let l = n.to_ascii_lowercase();
+            l.contains("time") || l == "t"
+        });
+        let Some((time_name, _)) = time_dim else {
+            let arr = open
+                .reader
+                .read_slice(&open.dataset, meta, selection)
+                .ok()?;
+            return arr.finite_minmax();
+        };
+        let len = open
+            .dataset
+            .dimensions()
+            .iter()
+            .find(|d| d.name == *time_name)
+            .map(|d| d.length)
+            .unwrap_or(1);
+        let mut gmin = f64::INFINITY;
+        let mut gmax = f64::NEG_INFINITY;
+        for t in 0..len {
+            let mut sel = selection.clone();
+            sel.set_index(time_name, t);
+            if let Ok(arr) = open.reader.read_slice(&open.dataset, meta, &sel) {
+                if let Some((lo, hi)) = arr.finite_minmax() {
+                    gmin = gmin.min(lo);
+                    gmax = gmax.max(hi);
+                }
+            }
+        }
+        if gmin.is_finite() && gmax.is_finite() {
+            Some((gmin, gmax))
+        } else {
+            None
+        }
+    }
+
     pub fn set_time_index(&mut self, index: usize) -> Result<()> {
         let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
         let dataset_id = {

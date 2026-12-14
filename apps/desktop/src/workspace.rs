@@ -80,18 +80,22 @@ impl StudioApp {
             .read_slice(ds_id, &plot.variable, &plot.selection)
         {
             Ok(array) => {
-                // Lock color scale across time steps so animation shows real change.
+                // Lock color scale to the full time-series range so later steps
+                // are not clipped to a single color.
                 if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
                     && (plot.vmin.is_none() || plot.vmax.is_none())
                 {
-                    if let Some((lo, hi)) = array.finite_minmax() {
-                        if let Some(active) = self.session.active_plot_mut() {
-                            active.vmin = Some(lo);
-                            active.vmax = Some(hi);
-                        }
-                        plot.vmin = Some(lo);
-                        plot.vmax = Some(hi);
+                    let (lo, hi) = self
+                        .session
+                        .estimate_global_minmax(ds_id, &plot.variable, &plot.selection)
+                        .or_else(|| array.finite_minmax())
+                        .unwrap_or((0.0, 1.0));
+                    if let Some(active) = self.session.active_plot_mut() {
+                        active.vmin = Some(lo);
+                        active.vmax = Some(hi);
                     }
+                    plot.vmin = Some(lo);
+                    plot.vmax = Some(hi);
                 }
                 let (w, h) = self.plot_size;
                 let rendered = match plot.kind {
