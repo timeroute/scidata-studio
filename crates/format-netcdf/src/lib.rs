@@ -42,28 +42,21 @@ impl FormatReader for NetcdfReader {
         let meta = std::fs::metadata(path).ok();
         let mut root = GroupNode::root();
 
-        for attr in file.attributes() {
-            if let Ok(v) = attr_to_value(&attr) {
-                root.attributes.insert(attr.name().to_string(), v);
-            }
-        }
+        fill_group_from_file(&file, &mut root, "")?;
 
-        for dim in file.dimensions() {
-            root.dimensions.push(Dimension {
-                name: dim.name().to_string(),
-                length: dim.len(),
-                unlimited: dim.is_unlimited(),
-                coordinate_variable: None,
-            });
-        }
-
-        for var in file.variables() {
-            root.variables.push(variable_meta(&var)?);
-        }
-
-        for dim in &mut root.dimensions {
-            if root.variables.iter().any(|v| v.name == dim.name) {
-                dim.coordinate_variable = Some(dim.name.clone());
+        // Recurse NetCDF4 groups into Dataset.root.groups.
+        if let Ok(groups) = file.groups() {
+            for group in groups {
+                let gname = group.name();
+                let mut child = GroupNode {
+                    name: gname.clone(),
+                    attributes: IndexMap::new(),
+                    dimensions: Vec::new(),
+                    variables: Vec::new(),
+                    groups: Vec::new(),
+                };
+                fill_group_from_ncgroup(&group, &mut child, &gname)?;
+                root.groups.push(child);
             }
         }
 
@@ -90,6 +83,7 @@ impl FormatReader for NetcdfReader {
     ) -> FormatResult<DataArray> {
         let file =
             netcdf::open(&dataset.source).map_err(|e| FormatError::Message(e.to_string()))?;
+        // variable.name may be a path like "group/var" for nested NetCDF4 variables.
         let var = file
             .variable(&variable.name)
             .ok_or_else(|| FormatError::Message(format!("variable {} missing", variable.name)))?;
@@ -120,6 +114,101 @@ impl FormatReader for NetcdfReader {
             selection,
         )
         .map_err(|e| FormatError::Message(e.to_string()))?)
+    }
+}
+
+fn fill_group_from_file(
+    file: &netcdf::File,
+    node: &mut GroupNode,
+    path_prefix: &str,
+) -> FormatResult<()> {
+    for attr in file.attributes() {
+        if let Ok(v) = attr_to_value(&attr) {
+            node.attributes.insert(attr.name().to_string(), v);
+        }
+    }
+
+    for dim in file.dimensions() {
+        node.dimensions.push(Dimension {
+            name: dim.name().to_string(),
+            length: dim.len(),
+            unlimited: dim.is_unlimited(),
+            coordinate_variable: None,
+        });
+    }
+
+    for var in file.variables() {
+        let mut meta = variable_meta(&var)?;
+        meta.name = qualified_name(path_prefix, &var.name());
+        node.variables.push(meta);
+    }
+
+    link_coordinate_dims(node);
+    Ok(())
+}
+
+fn fill_group_from_ncgroup(
+    group: &netcdf::Group<'_>,
+    node: &mut GroupNode,
+    path_prefix: &str,
+) -> FormatResult<()> {
+    for attr in group.attributes() {
+        if let Ok(v) = attr_to_value(&attr) {
+            node.attributes.insert(attr.name().to_string(), v);
+        }
+    }
+
+    for dim in group.dimensions() {
+        node.dimensions.push(Dimension {
+            name: dim.name().to_string(),
+            length: dim.len(),
+            unlimited: dim.is_unlimited(),
+            coordinate_variable: None,
+        });
+    }
+
+    for var in group.variables() {
+        let mut meta = variable_meta(&var)?;
+        // Full path so File::variable("a/b/var") resolves nested groups.
+        meta.name = qualified_name(path_prefix, &var.name());
+        node.variables.push(meta);
+    }
+
+    link_coordinate_dims(node);
+
+    for child_group in group.groups() {
+        let child_name = child_group.name();
+        let child_path = qualified_name(path_prefix, &child_name);
+        let mut child = GroupNode {
+            name: child_name,
+            attributes: IndexMap::new(),
+            dimensions: Vec::new(),
+            variables: Vec::new(),
+            groups: Vec::new(),
+        };
+        fill_group_from_ncgroup(&child_group, &mut child, &child_path)?;
+        node.groups.push(child);
+    }
+    Ok(())
+}
+
+fn qualified_name(path_prefix: &str, name: &str) -> String {
+    if path_prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{path_prefix}/{name}")
+    }
+}
+
+fn link_coordinate_dims(node: &mut GroupNode) {
+    for dim in &mut node.dimensions {
+        let short = dim.name.as_str();
+        let has_coord = node.variables.iter().any(|v| {
+            v.name == short || v.name.rsplit('/').next() == Some(short)
+        });
+        if has_coord {
+            dim.coordinate_variable = Some(dim.name.clone());
+        }
     }
 }
 
@@ -176,7 +265,7 @@ fn load_coordinates_selected(
             continue;
         }
         let idxs = sel.indices(len).unwrap_or_default();
-        if let Some(cvar) = file.variable(name) {
+        if let Some(cvar) = resolve_variable(file, &variable.name, name) {
             let full_len = cvar.dimensions().first().map(|d| d.len()).unwrap_or(len);
             let full = cvar
                 .get_values::<f64, _>([0..full_len])
@@ -255,7 +344,7 @@ fn variable_meta(var: &netcdf::Variable<'_>) -> FormatResult<VariableMetadata> {
 fn load_coordinates(file: &netcdf::File, variable: &VariableMetadata) -> Vec<CoordinateAxis> {
     let mut coords = Vec::new();
     for name in &variable.dimensions {
-        if let Some(cvar) = file.variable(name) {
+        if let Some(cvar) = resolve_variable(file, &variable.name, name) {
             let len = cvar.dimensions().first().map(|d| d.len()).unwrap_or(0);
             if len == 0 {
                 continue;
@@ -298,6 +387,29 @@ fn load_coordinates(file: &netcdf::File, variable: &VariableMetadata) -> Vec<Coo
         }
     }
     coords
+}
+
+/// Resolve a coordinate/variable relative to a (possibly nested) owner path.
+fn resolve_variable<'a>(
+    file: &'a netcdf::File,
+    owner_path: &str,
+    name: &str,
+) -> Option<netcdf::Variable<'a>> {
+    if let Some(v) = file.variable(name) {
+        return Some(v);
+    }
+    let mut parts: Vec<&str> = owner_path.split('/').filter(|p| !p.is_empty()).collect();
+    if !parts.is_empty() {
+        parts.pop(); // drop the variable stem
+    }
+    while !parts.is_empty() {
+        let candidate = format!("{}/{}", parts.join("/"), name);
+        if let Some(v) = file.variable(&candidate) {
+            return Some(v);
+        }
+        parts.pop();
+    }
+    None
 }
 
 fn map_dtype(vt: NcVariableType) -> DType {
