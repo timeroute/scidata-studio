@@ -16,8 +16,6 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 - 1-D line plots and 2-D heatmaps with colorbars
 - CSV and image export entry points
 
-Out of scope for now: map basemaps, GIS, 3-D globe.
-
 ## Dependencies
 
 ### Rust
