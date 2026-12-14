@@ -62,7 +62,7 @@ impl StudioApp {
     }
 
     fn rebuild_plot(&mut self, cx: &mut Context<Self>) {
-        let Some(plot) = self.session.active_plot().cloned() else {
+        let Some(mut plot) = self.session.active_plot().cloned() else {
             self.plot_image = None;
             cx.notify();
             return;
@@ -80,6 +80,19 @@ impl StudioApp {
             .read_slice(ds_id, &plot.variable, &plot.selection)
         {
             Ok(array) => {
+                // Lock color scale across time steps so animation shows real change.
+                if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
+                    && (plot.vmin.is_none() || plot.vmax.is_none())
+                {
+                    if let Some((lo, hi)) = array.finite_minmax() {
+                        if let Some(active) = self.session.active_plot_mut() {
+                            active.vmin = Some(lo);
+                            active.vmax = Some(hi);
+                        }
+                        plot.vmin = Some(lo);
+                        plot.vmax = Some(hi);
+                    }
+                }
                 let (w, h) = self.plot_size;
                 let rendered = match plot.kind {
                     PlotKind::Heatmap | PlotKind::Contour => {
@@ -97,25 +110,39 @@ impl StudioApp {
                 let frame = image::Frame::new(imgbuf);
                 self.plot_image = Some(Arc::new(RenderImage::new(smallvec![frame])));
                 self.error = "".into();
+                let units = array.units.clone().unwrap_or_default();
                 if let Some((ny, nx, _)) = array.as_2d() {
                     self.probe_text = format!(
-                        "{} · {}×{} · {} {}",
+                        "{} · {}×{} · {} · t={} · {}{}",
                         plot.variable,
                         ny,
                         nx,
                         plot.kind.as_str(),
-                        array.units.clone().unwrap_or_default()
+                        plot.time_index,
+                        if let (Some(a), Some(b)) = (plot.vmin, plot.vmax) {
+                            format!("[{a:.2}, {b:.2}] ")
+                        } else {
+                            String::new()
+                        },
+                        units
                     )
                     .into();
                 } else {
                     self.probe_text = format!(
-                        "{} · len {} · {}",
+                        "{} · len {} · {} · t={}",
                         plot.variable,
                         array.len(),
-                        plot.kind.as_str()
+                        plot.kind.as_str(),
+                        plot.time_index
                     )
                     .into();
                 }
+                self.session.set_status(format!(
+                    "{} · {} · t={}",
+                    plot.kind.as_str(),
+                    plot.variable,
+                    plot.time_index
+                ));
             }
             Err(err) => {
                 self.error = format!("{err}").into();
@@ -276,6 +303,10 @@ impl Render for StudioApp {
         let error = self.error.clone();
         let probe = self.probe_text.clone();
         let active_plot = self.session.active_plot().cloned();
+        let plot_epoch = active_plot
+            .as_ref()
+            .map(|p| format!("{}-{}-{}", p.kind.as_str(), p.variable, p.time_index))
+            .unwrap_or_else(|| "none".into());
         let dims = active_plot
             .as_ref()
             .map(|p| p.selection.dims.clone())
@@ -295,7 +326,7 @@ impl Render for StudioApp {
                     .flex_1()
                     .min_h_0()
                     .child(sidebar(datasets, variables, selected_ds, selected_var, cx))
-                    .child(plot_area(plot_image, probe, error, cx))
+                    .child(plot_area(plot_image, plot_epoch, probe, error, cx))
                     .child(inspector(self, active_plot.as_ref(), &dims, cx)),
             )
             .child(status_bar(&status, cx))
@@ -454,6 +485,7 @@ fn sidebar(
 
 fn plot_area(
     plot_image: Option<Arc<RenderImage>>,
+    plot_epoch: String,
     probe: SharedString,
     error: SharedString,
     cx: &mut Context<StudioApp>,
@@ -507,16 +539,21 @@ fn plot_area(
                         .bg(rgb(0x0B0E12))
                         .overflow_hidden()
                         .child(
-                            div().flex_1().min_h_0().p_2().child(match plot_image {
-                                Some(image) => gpui_kit::img(image)
-                                    .object_fit(ObjectFit::Contain)
-                                    .size_full()
+                            div()
+                                .id(ElementId::Name(format!("plot-frame-{plot_epoch}").into()))
+                                .flex_1()
+                                .min_h_0()
+                                .p_2()
+                                .child(match plot_image {
+                                    Some(image) => gpui_kit::img(image)
+                                        .object_fit(ObjectFit::Contain)
+                                        .size_full()
+                                        .into_any_element(),
+                                    None => Label::new(
+                                        "Open a dataset and create a Heatmap or Line plot.",
+                                    )
                                     .into_any_element(),
-                                None => Label::new(
-                                    "Open a dataset and create a Heatmap or Line plot.",
-                                )
-                                .into_any_element(),
-                            }),
+                                }),
                         )
                         .child(
                             div()
