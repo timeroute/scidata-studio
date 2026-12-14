@@ -7,3 +7,4 @@ description = "Shared GPUI Kit shell helpers for SciData Studio"
 
 [dependencies]
 gpui-kit.workspace = true
+serde.workspace = true

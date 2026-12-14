@@ -4,7 +4,7 @@ use std::sync::Arc;
 use app_core::AppSession;
 use data_core::{DatasetId, DimSel};
 use gpui_kit::component::{
-    ActiveTheme, IconName,
+    ActiveTheme, IconName, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
     label::Label,
 };
@@ -16,7 +16,9 @@ use plot_heatmap::HeatmapPlot;
 use plot_line::LinePlot;
 use render_api::PlotRenderer;
 use smallvec::smallvec;
-use ui_shell::{APP_NAME, APP_TAGLINE};
+use ui_shell::{
+    APP_NAME, LanguagePreference, Locale, ThemePreference, app_tagline, resolve_locale, t,
+};
 use uuid::Uuid;
 
 pub struct StudioApp {
@@ -27,11 +29,20 @@ pub struct StudioApp {
     plot_size: (u32, u32),
     probe_text: SharedString,
     error: SharedString,
+    language_pref: LanguagePreference,
+    theme_pref: ThemePreference,
+    locale: Locale,
+    _appearance_sub: Option<Subscription>,
 }
 
 impl StudioApp {
-    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let language_pref = LanguagePreference::System;
+        let theme_pref = ThemePreference::System;
+        let locale = resolve_locale(language_pref);
+
         let mut session = AppSession::new();
+        session.set_status(t("status.ready", locale));
         if let Err(err) = session.open_demo() {
             tracing::error!("demo open failed: {err:#}");
         }
@@ -47,9 +58,15 @@ impl StudioApp {
             selected_variable,
             plot_image: None,
             plot_size: (960, 640),
-            probe_text: "Move over the plot to probe values".into(),
+            probe_text: t("plot.probe_hint", locale).into(),
             error: "".into(),
+            language_pref,
+            theme_pref,
+            locale,
+            _appearance_sub: None,
         };
+
+        Theme::sync_system_appearance(Some(window), cx);
 
         if let (Some(ds), Some(var)) = (app.selected_dataset, app.selected_variable.clone()) {
             let _ = app
@@ -57,8 +74,64 @@ impl StudioApp {
                 .create_plot_for_variable(ds, &var, PlotKind::Heatmap);
             app.rebuild_plot(cx);
         }
+
+        let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
+            if this.theme_pref == ThemePreference::System {
+                Theme::sync_system_appearance(Some(window), cx);
+                this.rebuild_plot(cx);
+            }
+        });
+        app._appearance_sub = Some(appearance_sub);
         cx.notify();
         app
+    }
+
+    fn locale(&self) -> Locale {
+        self.locale
+    }
+
+    fn cycle_language(&mut self, cx: &mut Context<Self>) {
+        self.language_pref = self.language_pref.cycle();
+        self.locale = resolve_locale(self.language_pref);
+        if self.probe_text.is_empty()
+            || self.probe_text == t("plot.probe_hint", Locale::En)
+            || self.probe_text == t("plot.probe_hint", Locale::Zh)
+        {
+            self.probe_text = t("plot.probe_hint", self.locale).into();
+        }
+        cx.notify();
+    }
+
+    fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.theme_pref = self.theme_pref.cycle();
+        self.apply_theme(Some(window), cx);
+        self.rebuild_plot(cx);
+    }
+
+    fn apply_theme(&self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        match self.theme_pref {
+            ThemePreference::System => Theme::sync_system_appearance(window, cx),
+            ThemePreference::Light => Theme::change(ThemeMode::Light, window, cx),
+            ThemePreference::Dark => Theme::change(ThemeMode::Dark, window, cx),
+        }
+    }
+
+    fn sync_plot_chrome(&mut self, plot: &mut plot_core::PlotDocument, cx: &App) {
+        let dark = cx.theme().is_dark();
+        plot.style.background = if dark {
+            [18, 22, 28, 255]
+        } else {
+            [248, 250, 252, 255]
+        };
+        plot.style.line_color = if dark {
+            [79, 195, 247, 255]
+        } else {
+            [2, 132, 199, 255]
+        };
+        if let Some(active) = self.session.active_plot_mut() {
+            active.style.background = plot.style.background;
+            active.style.line_color = plot.style.line_color;
+        }
     }
 
     fn rebuild_plot(&mut self, cx: &mut Context<Self>) {
@@ -67,10 +140,12 @@ impl StudioApp {
             cx.notify();
             return;
         };
+        self.sync_plot_chrome(&mut plot, cx);
+
         let ds_id = match Uuid::parse_str(&plot.dataset_id) {
             Ok(u) => DatasetId(u),
             Err(_) => {
-                self.error = "Invalid dataset id".into();
+                self.error = t("error.invalid_dataset", self.locale).into();
                 cx.notify();
                 return;
             }
@@ -80,8 +155,6 @@ impl StudioApp {
             .read_slice(ds_id, &plot.variable, &plot.selection)
         {
             Ok(array) => {
-                // Lock color scale to the full time-series range so later steps
-                // are not clipped to a single color.
                 if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
                     && (plot.vmin.is_none() || plot.vmax.is_none())
                 {
@@ -196,13 +269,14 @@ impl StudioApp {
     }
 
     fn plot_selected(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
+        let locale = self.locale();
         let Some(ds) = self.selected_dataset else {
-            self.error = "Select a dataset first".into();
+            self.error = t("error.select_dataset", locale).into();
             cx.notify();
             return;
         };
         let Some(var) = self.selected_variable.clone() else {
-            self.error = "Select a variable first".into();
+            self.error = t("error.select_variable", locale).into();
             cx.notify();
             return;
         };
@@ -228,8 +302,9 @@ impl StudioApp {
     }
 
     fn export_active(&mut self, cx: &mut Context<Self>) {
+        let locale = self.locale();
         let Some(plot) = self.session.active_plot().cloned() else {
-            self.error = "No active plot".into();
+            self.error = t("error.no_plot", locale).into();
             cx.notify();
             return;
         };
@@ -247,7 +322,9 @@ impl StudioApp {
             .save_file()
         {
             match self.session.export_csv(&array, &path) {
-                Ok(()) => self.session.set_status(format!("Exported {}", path.display())),
+                Ok(()) => self
+                    .session
+                    .set_status(format!("{} {}", t("status.exported", locale), path.display())),
                 Err(err) => self.error = format!("{err:#}").into(),
             }
         }
@@ -263,8 +340,11 @@ impl StudioApp {
                 let h = u32::from(size.height).max(1);
                 if let Some(rgba) = RgbaImage::from_raw(w, h, bytes.to_vec()) {
                     let _ = rgba.save(&path);
-                    self.session
-                        .set_status(format!("Exported plot {}", path.display()));
+                    self.session.set_status(format!(
+                        "{} {}",
+                        t("status.exported_plot", locale),
+                        path.display()
+                    ));
                 } else {
                     let _ = self
                         .session
@@ -279,6 +359,9 @@ impl StudioApp {
 impl Render for StudioApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
+        let locale = self.locale;
+        let language_pref = self.language_pref;
+        let theme_pref = self.theme_pref;
         let datasets: Vec<(DatasetId, String, String)> = self
             .session
             .datasets()
@@ -309,7 +392,15 @@ impl Render for StudioApp {
         let active_plot = self.session.active_plot().cloned();
         let plot_epoch = active_plot
             .as_ref()
-            .map(|p| format!("{}-{}-{}", p.kind.as_str(), p.variable, p.time_index))
+            .map(|p| {
+                format!(
+                    "{}-{}-{}-{}",
+                    p.kind.as_str(),
+                    p.variable,
+                    p.time_index,
+                    if theme.is_dark() { "dark" } else { "light" }
+                )
+            })
             .unwrap_or_else(|| "none".into());
         let dims = active_plot
             .as_ref()
@@ -322,22 +413,34 @@ impl Render for StudioApp {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .child(toolbar(cx))
+            .child(toolbar(locale, language_pref, theme_pref, cx))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar(datasets, variables, selected_ds, selected_var, cx))
-                    .child(plot_area(plot_image, plot_epoch, probe, error, cx))
-                    .child(inspector(self, active_plot.as_ref(), &dims, cx)),
+                    .child(sidebar(
+                        locale,
+                        datasets,
+                        variables,
+                        selected_ds,
+                        selected_var,
+                        cx,
+                    ))
+                    .child(plot_area(locale, plot_image, plot_epoch, probe, error, cx))
+                    .child(inspector(locale, self, active_plot.as_ref(), &dims, cx)),
             )
-            .child(status_bar(&status, cx))
+            .child(status_bar(locale, &status, cx))
     }
 }
 
-fn toolbar(cx: &mut Context<StudioApp>) -> impl IntoElement {
+fn toolbar(
+    locale: Locale,
+    language_pref: LanguagePreference,
+    theme_pref: ThemePreference,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -353,7 +456,7 @@ fn toolbar(cx: &mut Context<StudioApp>) -> impl IntoElement {
                 .flex_col()
                 .child(Label::new(APP_NAME).text_sm())
                 .child(
-                    Label::new(APP_TAGLINE)
+                    Label::new(app_tagline(locale))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground),
                 ),
@@ -361,35 +464,55 @@ fn toolbar(cx: &mut Context<StudioApp>) -> impl IntoElement {
         .child(div().flex_1())
         .child(
             Button::new("open")
-                .label("Open…")
+                .label(t("action.open", locale))
                 .icon(IconName::FolderOpen)
                 .on_click(cx.listener(|this, _, _, cx| this.open_file(cx))),
         )
         .child(
             Button::new("demo")
-                .label("Load Demo WRF")
+                .label(t("action.demo", locale))
                 .primary()
                 .on_click(cx.listener(|this, _, _, cx| this.open_demo(cx))),
         )
         .child(
-            Button::new("heatmap").label("Heatmap").on_click(cx.listener(
-                |this, _, _, cx| this.plot_selected(PlotKind::Heatmap, cx),
-            )),
+            Button::new("heatmap")
+                .label(t("action.heatmap", locale))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.plot_selected(PlotKind::Heatmap, cx)
+                })),
         )
         .child(
             Button::new("line")
-                .label("Line")
+                .label(t("action.line", locale))
                 .on_click(cx.listener(|this, _, _, cx| this.plot_selected(PlotKind::Line, cx))),
         )
         .child(
             Button::new("export")
-                .label("Export")
+                .label(t("action.export", locale))
                 .icon(IconName::HardDrive)
                 .on_click(cx.listener(|this, _, _, cx| this.export_active(cx))),
+        )
+        .child(
+            Button::new("lang")
+                .label(language_pref.label(locale))
+                .on_click(cx.listener(|this, _, _, cx| this.cycle_language(cx))),
+        )
+        .child(
+            Button::new("theme")
+                .label(theme_pref.label(locale))
+                .icon(if matches!(theme_pref, ThemePreference::Light) {
+                    IconName::Sun
+                } else if matches!(theme_pref, ThemePreference::Dark) {
+                    IconName::Moon
+                } else {
+                    IconName::Settings
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.cycle_theme(window, cx))),
         )
 }
 
 fn sidebar(
+    locale: Locale,
     datasets: Vec<(DatasetId, String, String)>,
     variables: Vec<(String, String, String)>,
     selected_ds: Option<DatasetId>,
@@ -410,7 +533,7 @@ fn sidebar(
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("Datasets")),
+                .child(Label::new(t("panel.datasets", locale))),
         )
         .child(
             div().flex().flex_col().p_2().gap_1().children(
@@ -449,7 +572,7 @@ fn sidebar(
                 .py_2()
                 .border_y_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("Variables")),
+                .child(Label::new(t("panel.variables", locale))),
         )
         .child(
             div()
@@ -488,6 +611,7 @@ fn sidebar(
 }
 
 fn plot_area(
+    locale: Locale,
     plot_image: Option<Arc<RenderImage>>,
     plot_epoch: String,
     probe: SharedString,
@@ -495,6 +619,11 @@ fn plot_area(
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let has_error = !error.is_empty();
+    let plot_bg = if cx.theme().is_dark() {
+        rgb(0x0B0E12)
+    } else {
+        rgb(0xF4F7FB)
+    };
     div()
         .flex()
         .flex_col()
@@ -511,16 +640,16 @@ fn plot_area(
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("Plot Workspace"))
+                .child(Label::new(t("panel.plot", locale)))
                 .child(div().flex_1())
                 .child(
                     Button::new("time-prev")
-                        .label("◀ Time")
+                        .label(t("action.time_prev", locale))
                         .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
                 )
                 .child(
                     Button::new("time-next")
-                        .label("Time ▶")
+                        .label(t("action.time_next", locale))
                         .on_click(cx.listener(|this, _, _, cx| this.step_time(1, cx))),
                 ),
         )
@@ -540,7 +669,7 @@ fn plot_area(
                         .rounded_lg()
                         .border_1()
                         .border_color(cx.theme().border)
-                        .bg(rgb(0x0B0E12))
+                        .bg(plot_bg)
                         .overflow_hidden()
                         .child(
                             div()
@@ -553,10 +682,7 @@ fn plot_area(
                                         .object_fit(ObjectFit::Contain)
                                         .size_full()
                                         .into_any_element(),
-                                    None => Label::new(
-                                        "Open a dataset and create a Heatmap or Line plot.",
-                                    )
-                                    .into_any_element(),
+                                    None => Label::new(t("plot.empty", locale)).into_any_element(),
                                 }),
                         )
                         .child(
@@ -581,6 +707,7 @@ fn plot_area(
 }
 
 fn inspector(
+    locale: Locale,
     app: &StudioApp,
     plot: Option<&plot_core::PlotDocument>,
     dims: &[(String, DimSel)],
@@ -609,7 +736,7 @@ fn inspector(
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("Inspector")),
+                .child(Label::new(t("panel.inspector", locale))),
         )
         .child(
             div().flex().flex_col().gap_2().p_3().children(meta.into_iter().map(|v| {
@@ -618,21 +745,40 @@ fn inspector(
                     .flex_col()
                     .gap_1()
                     .child(Label::new(v.display_name().to_string()))
-                    .child(Label::new(format!("name: {}", v.name)).text_xs())
-                    .child(Label::new(format!("dtype: {}", v.dtype)).text_xs())
-                    .child(Label::new(format!("shape: {:?}", v.shape)).text_xs())
+                    .child(
+                        Label::new(format!("{}: {}", t("meta.name", locale), v.name)).text_xs(),
+                    )
+                    .child(
+                        Label::new(format!("{}: {}", t("meta.dtype", locale), v.dtype)).text_xs(),
+                    )
+                    .child(
+                        Label::new(format!("{}: {:?}", t("meta.shape", locale), v.shape)).text_xs(),
+                    )
                     .child(
                         Label::new(format!(
-                            "units: {}",
+                            "{}: {}",
+                            t("meta.units", locale),
                             v.units.clone().unwrap_or_else(|| "—".into())
                         ))
                         .text_xs(),
                     )
-                    .child(Label::new(format!("dims: {}", v.dimensions.join(", "))).text_xs())
                     .child(
                         Label::new(format!(
-                            "fill: {:?}  scale: {:?}  offset: {:?}",
-                            v.fill_value, v.scale_factor, v.add_offset
+                            "{}: {}",
+                            t("meta.dims", locale),
+                            v.dimensions.join(", ")
+                        ))
+                        .text_xs(),
+                    )
+                    .child(
+                        Label::new(format!(
+                            "{}: {:?}  {}: {:?}  {}: {:?}",
+                            t("meta.fill", locale),
+                            v.fill_value,
+                            t("meta.scale", locale),
+                            v.scale_factor,
+                            t("meta.offset", locale),
+                            v.add_offset
                         ))
                         .text_xs()
                         .text_color(cx.theme().muted_foreground),
@@ -645,13 +791,17 @@ fn inspector(
                 .py_2()
                 .border_y_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("Dimension Slice")),
+                .child(Label::new(t("panel.slice", locale))),
         )
         .child(
             div().flex().flex_col().gap_1().p_3().children(dims.iter().map(|(name, sel)| {
                 let text = match sel {
-                    DimSel::All { stride } => format!("{name}: all (stride {stride})"),
-                    DimSel::Index(i) => format!("{name}: index {i}"),
+                    DimSel::All { stride } => {
+                        format!("{name}: {} (stride {stride})", t("slice.all", locale))
+                    }
+                    DimSel::Index(i) => {
+                        format!("{name}: {} {i}", t("slice.index", locale))
+                    }
                     DimSel::Range { start, end, stride } => {
                         format!("{name}: [{start},{end}) /{stride}")
                     }
@@ -665,7 +815,7 @@ fn inspector(
                 .py_2()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("Active Plot")),
+                .child(Label::new(t("panel.active_plot", locale))),
         )
         .child(
             div().p_3().child(
@@ -673,14 +823,14 @@ fn inspector(
                     plot.map(|p| {
                         format!("{} · {} · t={}", p.kind.as_str(), p.variable, p.time_index)
                     })
-                    .unwrap_or_else(|| "None".into()),
+                    .unwrap_or_else(|| t("none", locale).into()),
                 )
                 .text_xs(),
             ),
         )
 }
 
-fn status_bar(status: &str, cx: &mut Context<StudioApp>) -> impl IntoElement {
+fn status_bar(locale: Locale, status: &str, cx: &mut Context<StudioApp>) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
@@ -693,7 +843,7 @@ fn status_bar(status: &str, cx: &mut Context<StudioApp>) -> impl IntoElement {
         .child(Label::new(status.to_string()).text_xs())
         .child(div().flex_1())
         .child(
-            Label::new("NetCDF · HDF5 · GRIB · Demo")
+            Label::new(t("status.formats", locale))
                 .text_xs()
                 .text_color(cx.theme().muted_foreground),
         )

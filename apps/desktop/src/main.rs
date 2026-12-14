@@ -1,5 +1,6 @@
 mod workspace;
 
+use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 use tracing_subscriber::EnvFilter;
 use ui_shell::APP_NAME;
@@ -17,6 +18,8 @@ fn main() {
         .with_assets(assets::Assets)
         .run(|cx| {
             init(cx);
+            // Default: follow system light/dark appearance.
+            Theme::sync_system_appearance(None, cx);
 
             let mut options = WindowOptions::default();
             options.window_bounds =
@@ -28,6 +31,9 @@ fn main() {
             });
 
             open_window(options, cx, |window, cx| {
+                // Prefer window appearance when available (more reliable on Linux).
+                Theme::sync_system_appearance(Some(window), cx);
+                let _ = ThemeMode::from(window.appearance());
                 cx.new(|cx| StudioApp::new(window, cx))
             })
             .detach_and_log_err(cx);

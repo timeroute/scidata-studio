@@ -7873,6 +7873,7 @@ name = "ui-shell"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "serde",
 ]
 
 [[package]]
