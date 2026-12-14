@@ -10,6 +10,9 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
@@ -87,26 +90,37 @@ jobs:
           cache: true
           stripdown: true
 
-      - name: Install Windows system deps (vcpkg)
+      # Avoid johnwason/vcpkg-action: it calls the GitHub Releases API without a token.
+      - name: Cache Windows vcpkg packages
         if: runner.os == 'Windows'
-        uses: johnwason/vcpkg-action@v6
-        id: vcpkg
+        uses: actions/cache@v4
         with:
-          pkgs: hdf5 netcdf-c
-          triplet: x64-windows
-          cache-key: scidata-hdf5-netcdf
-          revision: 2024.12.16
+          path: |
+            C:/vcpkg/installed
+            C:/vcpkg/downloads
+          key: vcpkg-win-hdf5-netcdf-2024.12.16-x64
 
-      - name: Export Windows native lib paths
+      - name: Install Windows system deps (vcpkg)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $prefix = "${{ steps.vcpkg.outputs.vcpkg-root }}/installed/x64-windows"
+          $vcpkgRoot = "C:\vcpkg"
+          if (-not (Test-Path "$vcpkgRoot\vcpkg.exe")) {
+            if (Test-Path $vcpkgRoot) { Remove-Item -Recurse -Force $vcpkgRoot }
+            git clone --depth 1 --branch 2024.12.16 https://github.com/microsoft/vcpkg.git $vcpkgRoot
+            & "$vcpkgRoot\bootstrap-vcpkg.bat" -disableMetrics
+          }
+          & "$vcpkgRoot\vcpkg.exe" install hdf5:x64-windows netcdf-c:x64-windows
+          $prefix = "$vcpkgRoot\installed\x64-windows"
+          if (-not (Test-Path "$prefix\include")) {
+            throw "vcpkg install did not produce $prefix\include"
+          }
+          "VCPKG_ROOT=$vcpkgRoot" >> $env:GITHUB_ENV
           "HDF5_DIR=$prefix" >> $env:GITHUB_ENV
           "NETCDF_DIR=$prefix" >> $env:GITHUB_ENV
-          "PATH=$prefix/bin;$env:PATH" >> $env:GITHUB_ENV
-          "LIB=$prefix/lib;$env:LIB" >> $env:GITHUB_ENV
-          "INCLUDE=$prefix/include;$env:INCLUDE" >> $env:GITHUB_ENV
+          "PATH=$prefix\bin;$env:PATH" >> $env:GITHUB_ENV
+          "LIB=$prefix\lib;$env:LIB" >> $env:GITHUB_ENV
+          "INCLUDE=$prefix\include;$env:INCLUDE" >> $env:GITHUB_ENV
 
       - name: Build (release)
         run: cargo build -p scidata-studio --release
