@@ -6,15 +6,17 @@ Cross-platform desktop app for scientific data analysis and visualization. Built
 
 Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu reserved).
 
-## Features (first usable slice)
+## Features
 
-- Desktop workbench: dataset list, variable browser, plot workspace, inspector / slice panel, time-step controls
-- Bilingual UI (English / 简体中文) and light / dark themes (default: follow system language and appearance)
-- Progressive workflow: empty start → open file → inspect metadata → plot on demand
-- Format adapters: `NetCDF` (libnetcdf), `HDF5` (hdf5-metno), `GRIB` (pure Rust `grib`), plus a Demo adapter for tests
-- Shared dimension-slice model (fixed index / full axis / range)
-- 1-D line plots and 2-D heatmaps with colorbars
-- CSV and image export entry points
+- Desktop workbench: catalog, Inspect (copyable metadata), Visualize, inspector / slice / stats
+- Bilingual UI (English / 简体中文) and light / dark themes (follow system by default)
+- Progressive workflow: empty start → open file(s) → inspect → plot on demand
+- Formats: NetCDF (groups), HDF5 (named dims / coords), GRIB (parameter semantics), Demo
+- Editable slices: All / Index / Range with stride
+- Plots: line, scatter, heatmap, contour overlay, vector speed √(u²+v²)
+- Real coordinate axes + units; mouse probe; scroll zoom / drag pan; time play
+- Stats (min/max/mean/NaN); multi-plot compare tabs; workspace JSON save/restore
+- CSV (with coordinates) and PNG export
 
 ## Dependencies
 
