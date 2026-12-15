@@ -1542,6 +1542,8 @@ fn workbench(
                         active_plot_index,
                         error,
                         active_plot.map(|p| p.time_index).unwrap_or(0),
+                        active_plot.map(|p| p.kind),
+                        active_plot.is_some_and(|p| p.style.title.starts_with("speed(")),
                         cx,
                     )
                     .into_any_element(),
@@ -2008,6 +2010,8 @@ fn visualize_pane(
     active_plot_index: Option<usize>,
     error: SharedString,
     time_index: usize,
+    active_kind: Option<PlotKind>,
+    vector_selected: bool,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let app = cx.entity();
@@ -2018,6 +2022,13 @@ fn visualize_pane(
     } else {
         t("action.play", locale)
     };
+    let kind_selected = |want: PlotKind| -> bool {
+        !vector_selected && active_kind == Some(want)
+    };
+    let sel_heatmap = kind_selected(PlotKind::Heatmap);
+    let sel_line = kind_selected(PlotKind::Line);
+    let sel_scatter = kind_selected(PlotKind::Scatter);
+    let sel_contour = kind_selected(PlotKind::Contour);
     div()
         .flex()
         .flex_col()
@@ -2050,6 +2061,8 @@ fn visualize_pane(
                         .child(
                             Button::new("heatmap")
                                 .label(t("action.heatmap", locale))
+                                .when(sel_heatmap, |b| b.primary())
+                                .when(!sel_heatmap, |b| b.ghost())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.plot_selected(PlotKind::Heatmap, cx)
                                 })),
@@ -2057,6 +2070,8 @@ fn visualize_pane(
                         .child(
                             Button::new("line")
                                 .label(t("action.line", locale))
+                                .when(sel_line, |b| b.primary())
+                                .when(!sel_line, |b| b.ghost())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.plot_selected(PlotKind::Line, cx)
                                 })),
@@ -2064,6 +2079,8 @@ fn visualize_pane(
                         .child(
                             Button::new("scatter")
                                 .label(t("action.scatter", locale))
+                                .when(sel_scatter, |b| b.primary())
+                                .when(!sel_scatter, |b| b.ghost())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.plot_selected(PlotKind::Scatter, cx)
                                 })),
@@ -2071,16 +2088,22 @@ fn visualize_pane(
                         .child(
                             Button::new("contour")
                                 .label(t("action.contour", locale))
+                                .when(sel_contour, |b| b.primary())
+                                .when(!sel_contour, |b| b.ghost())
                                 .on_click(cx.listener(|this, _, _, cx| this.plot_contour(cx))),
                         )
                         .child(
                             Button::new("vector")
                                 .label(t("action.vector", locale))
+                                .when(vector_selected, |b| b.primary())
+                                .when(!vector_selected, |b| b.ghost())
                                 .on_click(cx.listener(|this, _, _, cx| this.plot_vector_speed(cx))),
                         )
                         .child(
                             Button::new("compare")
                                 .label(t("action.compare", locale))
+                                .when(compare_mode, |b| b.primary())
+                                .when(!compare_mode, |b| b.ghost())
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
                         )
                         .child(

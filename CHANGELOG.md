@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Opening a second file no longer replaces the first (Demo reader used a shared dataset id / overly broad path match)
+- Visualize chart-type buttons show a selected (primary) state for the active plot kind
 
 ### Changed
 
