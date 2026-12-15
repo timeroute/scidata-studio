@@ -252,13 +252,24 @@ fn draw_contours(
     let (x_origin, x_step) = grid_axis(data, 1, nx, x_lo, x_hi);
     let (y_origin, y_step) = grid_axis(data, 0, ny, y_lo, y_hi);
 
-    let builder = contour::ContourBuilder::new(nx, ny, true)
-        .x_origin(x_origin)
-        .y_origin(y_origin)
+    // Pad a one-cell halo of sub-threshold values so isolines close outside
+    // the visible domain instead of tracing a frame along the plot rim.
+    let pad_nx = nx + 2;
+    let pad_ny = ny + 2;
+    let mut padded = vec![fill; pad_nx * pad_ny];
+    for j in 0..ny {
+        for i in 0..nx {
+            padded[(j + 1) * pad_nx + (i + 1)] = samples[j * nx + i];
+        }
+    }
+
+    let builder = contour::ContourBuilder::new(pad_nx, pad_ny, true)
+        .x_origin(x_origin - x_step)
+        .y_origin(y_origin - y_step)
         .x_step(x_step)
         .y_step(y_step);
 
-    let Ok(lines) = builder.lines(&samples, &thresholds) else {
+    let Ok(lines) = builder.lines(&padded, &thresholds) else {
         return;
     };
 
@@ -273,20 +284,17 @@ fn draw_contours(
 
     let stroke = Rgba::new(248, 248, 250, 235);
     let halo = Rgba::new(18, 20, 24, 140);
-    let eps_x = (x_hi - x_lo).abs() * 0.004;
-    let eps_y = (y_hi - y_lo).abs() * 0.004;
-    let on_edge = |x: f64, y: f64| {
-        (x - x_lo).abs() <= eps_x
-            || (x - x_hi).abs() <= eps_x
-            || (y - y_lo).abs() <= eps_y
-            || (y - y_hi).abs() <= eps_y
-    };
-    let inset = 2i32;
-    let inside = |p: (i32, i32)| {
-        p.0 >= plot_x0 as i32 + inset
-            && p.0 <= (plot_x0 + plot_w) as i32 - inset
-            && p.1 >= plot_y0 as i32 + inset
-            && p.1 <= (plot_y0 + plot_h) as i32 - inset
+    let inset = 3i32;
+    let x0i = plot_x0 as i32 + inset;
+    let y0i = plot_y0 as i32 + inset;
+    let x1i = (plot_x0 + plot_w) as i32 - inset;
+    let y1i = (plot_y0 + plot_h) as i32 - inset;
+    let clip = |p: (i32, i32)| -> Option<(i32, i32)> {
+        if p.0 < x0i || p.0 > x1i || p.1 < y0i || p.1 > y1i {
+            None
+        } else {
+            Some(p)
+        }
     };
 
     for line in &lines {
@@ -296,15 +304,12 @@ fn draw_contours(
                 continue;
             }
             for w in coords.windows(2) {
-                // Drop domain-edge hugging segments (look like a dashed frame).
-                if on_edge(w[0].x, w[0].y) && on_edge(w[1].x, w[1].y) {
+                let Some(p0) = clip(to_px(w[0].x, w[0].y)) else {
                     continue;
-                }
-                let p0 = to_px(w[0].x, w[0].y);
-                let p1 = to_px(w[1].x, w[1].y);
-                if !inside(p0) || !inside(p1) {
+                };
+                let Some(p1) = clip(to_px(w[1].x, w[1].y)) else {
                     continue;
-                }
+                };
                 fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, halo);
                 fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, halo);
                 fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
