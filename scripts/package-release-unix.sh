@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package SciData Studio for Linux (.deb + .rpm) or macOS (.tar.gz).
+# Package SciData Studio for Linux (.deb + .rpm) or macOS (.dmg).
 set -euo pipefail
 
 : "${ASSET:?ASSET is required}"
@@ -16,7 +16,8 @@ if [[ ! -x "$BIN" ]]; then
 fi
 
 mkdir -p dist
-rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}"
+rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}" "dist/dmgroot-${ASSET}" \
+  "dist/SciData Studio.app"
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   case "$ASSET" in
@@ -55,54 +56,47 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   nfpm pkg --config "$CFG" --packager rpm --target dist/
 
   echo "Linux packages:"
-  ls -lh dist/*."${NFPM_ARCH}".deb dist/*."${NFPM_ARCH}".rpm 2>/dev/null \
-    || ls -lh dist/*.deb dist/*.rpm
+  ls -lh dist/*.deb dist/*.rpm
   exit 0
 fi
 
-# --- macOS portable archive ---
-NAME="scidata-studio-${VERSION}-${ASSET}"
-STAGE="dist/${NAME}"
-mkdir -p "$STAGE/bin" "$STAGE/lib"
+# --- macOS .app + .dmg ---
+APP_NAME="SciData Studio.app"
+APP="dist/${APP_NAME}"
+MACOS_DIR="${APP}/Contents/MacOS"
+FRAMEWORKS_DIR="${APP}/Contents/Frameworks"
+RESOURCES_DIR="${APP}/Contents/Resources"
 
-cp "$BIN" "$STAGE/bin/scidata-studio"
-chmod +x "$STAGE/bin/scidata-studio"
+mkdir -p "$MACOS_DIR" "$FRAMEWORKS_DIR" "$RESOURCES_DIR"
+install -m 0755 "$BIN" "${MACOS_DIR}/scidata-studio"
 
-for f in README.md README.zh-CN.md CHANGELOG.md CHANGELOG.zh-CN.md; do
-  [[ -f "$f" ]] && cp "$f" "$STAGE/"
-done
+sed -e "s|__VERSION__|${VERSION}|g" packaging/macos/Info.plist.tpl \
+  > "${APP}/Contents/Info.plist"
 
-cat > "$STAGE/README-PACKAGE.txt" <<EOF
-SciData Studio ${VERSION} (${ASSET})
-
-Contents:
-  bin/scidata-studio   main executable
-  lib/                 bundled NetCDF / HDF5 (and related) shared libraries
-  scidata-studio       launcher (sets library path)
-
-Prefer: ./scidata-studio
-
-Website: https://timeroute.github.io/scidata-studio/
-EOF
-
+# Bundle Homebrew NetCDF/HDF5 dylibs next to the executable.
 if command -v dylibbundler >/dev/null 2>&1; then
   dylibbundler -od -b \
-    -x "$STAGE/bin/scidata-studio" \
-    -d "$STAGE/lib" \
-    -p "@executable_path/../lib/"
+    -x "${MACOS_DIR}/scidata-studio" \
+    -d "$FRAMEWORKS_DIR" \
+    -p "@executable_path/../Frameworks/"
 else
-  echo "dylibbundler not found; shipping binary without bundled dylibs" >&2
+  echo "dylibbundler not found; shipping app without bundled dylibs" >&2
 fi
 
-cat > "$STAGE/scidata-studio" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-ROOT="$(cd "$(dirname "$0")" && pwd)"
-export DYLD_LIBRARY_PATH="${ROOT}/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
-exec "${ROOT}/bin/scidata-studio" "$@"
-EOF
-chmod +x "$STAGE/scidata-studio"
+# Stage a drag-to-Applications DMG root.
+DMGROOT="dist/dmgroot-${ASSET}"
+mkdir -p "$DMGROOT"
+rm -rf "${DMGROOT:?}/${APP_NAME}"
+cp -R "$APP" "$DMGROOT/"
+ln -s /Applications "${DMGROOT}/Applications"
 
-ARCHIVE="dist/${NAME}.tar.gz"
-tar -C dist -czf "$ARCHIVE" "$NAME"
-ls -lh "$ARCHIVE"
+DMG="dist/scidata-studio-${VERSION}-${ASSET}.dmg"
+rm -f "$DMG"
+hdiutil create \
+  -volname "SciData Studio ${VERSION}" \
+  -srcfolder "$DMGROOT" \
+  -ov \
+  -format UDZO \
+  "$DMG"
+
+ls -lh "$DMG"

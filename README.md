@@ -67,8 +67,8 @@ Prebuilt packages are attached to [GitHub Releases](https://github.com/timeroute
 | Platform | Architectures | Package |
 | --- | --- | --- |
 | Linux | x86_64 (`amd64`), aarch64 (`arm64`) | `.deb` and `.rpm` |
-| macOS | Apple Silicon (`aarch64`), Intel (`x86_64`) | `.tar.gz` |
-| Windows | x86_64, ARM64 | `.zip` |
+| macOS | Apple Silicon (`aarch64`), Intel (`x86_64`) | `.dmg` |
+| Windows | x86_64, ARM64 | installer `.exe` |
 
 Linux examples:
 

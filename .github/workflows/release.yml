@@ -43,20 +43,20 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             asset: macos-aarch64
-            formats: tar.gz
+            formats: dmg
           - os: macos-15-intel
             target: x86_64-apple-darwin
             asset: macos-x86_64
-            formats: tar.gz
+            formats: dmg
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset: windows-x86_64
-            formats: zip
+            formats: exe
             vcpkg_triplet: x64-windows
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             asset: windows-aarch64
-            formats: zip
+            formats: exe
             vcpkg_triplet: arm64-windows
 
     steps:
@@ -130,6 +130,19 @@ jobs:
           echo "NETCDF_DIR=$(brew --prefix netcdf)" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$(brew --prefix netcdf)/lib/pkgconfig:$(brew --prefix hdf5)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
 
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = @(
+            "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe",
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "Inno Setup ISCC.exe not found after install" }
+          & $iscc /? | Select-Object -First 3
+
       - name: Install Windows Vulkan SDK
         if: runner.os == 'Windows'
         continue-on-error: true
@@ -193,30 +206,7 @@ jobs:
           ASSET: ${{ matrix.asset }}
           VERSION: ${{ steps.ver.outputs.version }}
           TARGET: ${{ matrix.target }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $name = "scidata-studio-$env:VERSION-$env:ASSET"
-          $stage = "dist/$name"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target\$env:TARGET\release\scidata-studio.exe" $stage
-          Copy-Item README.md, README.zh-CN.md, CHANGELOG.md, CHANGELOG.zh-CN.md $stage -ErrorAction SilentlyContinue
-          if (Test-Path "$env:VCPKG_PREFIX\bin") {
-            Get-ChildItem "$env:VCPKG_PREFIX\bin\*.dll" | Copy-Item -Destination $stage
-          }
-          if ($env:VULKAN_SDK -and (Test-Path "$env:VULKAN_SDK\Bin\vulkan-1.dll")) {
-            Copy-Item "$env:VULKAN_SDK\Bin\vulkan-1.dll" $stage -ErrorAction SilentlyContinue
-          }
-          @"
-          SciData Studio $env:VERSION ($env:ASSET)
-
-          Run scidata-studio.exe from this folder. NetCDF/HDF5 DLLs are bundled.
-          Vulkan-capable GPU drivers are recommended for GPUI.
-
-          Website: https://timeroute.github.io/scidata-studio/
-          "@ | Set-Content -Encoding utf8 "$stage\README-PACKAGE.txt"
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "$stage\*" -DestinationPath "dist\$name.zip" -Force
-          Get-ChildItem dist
+        run: powershell -ExecutionPolicy Bypass -File scripts/package-release-windows.ps1
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -225,8 +215,8 @@ jobs:
           path: |
             dist/*.deb
             dist/*.rpm
-            dist/*.tar.gz
-            dist/*.zip
+            dist/*.dmg
+            dist/*-setup.exe
           if-no-files-found: error
           retention-days: 14
 

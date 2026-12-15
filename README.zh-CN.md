@@ -67,8 +67,8 @@ cargo run -p scidata-studio --release --bin scidata-bench-metrics -- tests/data/
 | 平台 | 架构 | 包格式 |
 | --- | --- | --- |
 | Linux | x86_64（`amd64`）、aarch64（`arm64`） | `.deb` 与 `.rpm` |
-| macOS | Apple Silicon（`aarch64`）、Intel（`x86_64`） | `.tar.gz` |
-| Windows | x86_64、ARM64 | `.zip` |
+| macOS | Apple Silicon（`aarch64`）、Intel（`x86_64`） | `.dmg` |
+| Windows | x86_64、ARM64 | 安装程序 `.exe` |
 
 Linux 示例：
 

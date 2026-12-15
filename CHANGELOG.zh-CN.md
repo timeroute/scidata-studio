@@ -17,8 +17,8 @@
 
 - 通过 `.github/workflows/release.yml` 发布多平台安装包：
   - Linux：**`.deb` / `.rpm`**，覆盖 **x86_64（amd64）** 与 **aarch64（arm64）**
-  - macOS：Apple Silicon / Intel 的 `.tar.gz`
-  - Windows：x86_64 / ARM64 的 `.zip`
+  - macOS：Apple Silicon / Intel 的 **`.dmg`**（内含 `.app`）
+  - Windows：x86_64 / ARM64 的安装程序 **`.exe`**（Inno Setup）
 - `docs/` 下的 GitHub Pages 官网（中/英）与产品截图
 - `scidata-bench-metrics` 发布版基准工具，以及公开的 CPU / RSS 亮点
 - 科学控制台界面：品牌空态、青绿仪器色板、目录 / 查看 / 可视化流程

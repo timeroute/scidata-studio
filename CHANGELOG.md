@@ -17,8 +17,8 @@ First public GitHub release of the current workbench.
 
 - Multi-platform release packages via `.github/workflows/release.yml`:
   - Linux **`.deb` / `.rpm`** for **x86_64 (amd64)** and **aarch64 (arm64)**
-  - macOS `.tar.gz` for Apple Silicon and Intel
-  - Windows `.zip` for x86_64 and ARM64
+  - macOS **`.dmg`** (`.app` inside) for Apple Silicon and Intel
+  - Windows installer **`.exe`** (Inno Setup) for x86_64 and ARM64
 - GitHub Pages site under `docs/` (EN/中文) with product gallery
 - `scidata-bench-metrics` release harness and published CPU/RSS highlights
 - Scientific console UI: branded empty hero, teal instrument palette, Catalog / Inspect / Visualize workflow
