@@ -123,7 +123,7 @@ jobs:
       - name: Install macOS system deps
         if: runner.os == 'macOS'
         run: |
-          brew update
+          # Skip `brew update` — it is very slow on Intel runners and often unnecessary.
           brew install netcdf hdf5 pkg-config dylibbundler
           echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
           echo "NETCDF_DIR=$(brew --prefix netcdf)" >> "$GITHUB_ENV"
@@ -232,6 +232,8 @@ jobs:
   publish:
     name: publish-to-release
     needs: build
+    # Publish whatever matrix legs succeeded (e.g. Linux deb/rpm) even if one OS fails.
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Resolve tag
@@ -246,7 +248,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Download all packages
+      - name: Download available packages
         uses: actions/download-artifact@v4
         with:
           pattern: package-*
@@ -254,13 +256,25 @@ jobs:
           merge-multiple: true
 
       - name: List packages
-        run: find packages -type f | sort
+        id: list
+        run: |
+          mapfile -t FILES < <(find packages -type f | sort)
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No package artifacts were produced" >&2
+            exit 1
+          fi
+          printf '%s\n' "${FILES[@]}"
+          {
+            echo "files<<EOF"
+            printf '%s\n' "${FILES[@]}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
-          files: packages/*
+          files: ${{ steps.list.outputs.files }}
           fail_on_unmatched_files: true
           generate_release_notes: false
         env:
