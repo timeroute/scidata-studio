@@ -1,4 +1,4 @@
-# Performance notes (v0.0.1)
+# Performance notes (v0.1.0)
 
 Measured on a Linux cloud VM (x86_64, lavapipe CPU Vulkan) with a
 **release** build (`cargo build -p scidata-studio --release`).

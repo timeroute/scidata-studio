@@ -43,7 +43,7 @@
 - 坐标轴与单位；光标数值探针；时次切换
 - 统计（min/max/mean/NaN）；侧栏持久化连接（关闭文件保留条目；移除才删除）
 - 带坐标的 CSV 与 PNG 导出
-- CPU 路径较轻（v0.0.1 release，样例 `wrfout_demo.nc`）：打开约 5 ms，热力图 960×640 约 58 ms，无界面峰值 RSS 约 19 MB；本 Linux/lavapipe 虚拟机上 GUI 打开图后约 186 MB — 见 [docs/metrics.md](docs/metrics.md)
+- CPU 路径较轻（v0.1.0 release，样例 `wrfout_demo.nc`）：打开约 5 ms，热力图 960×640 约 58 ms，无界面峰值 RSS 约 19 MB；本 Linux/lavapipe 虚拟机上 GUI 打开图后约 186 MB — 见 [docs/metrics.md](docs/metrics.md)
 
 ## 性能
 

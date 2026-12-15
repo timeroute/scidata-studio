@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.0.1] - 2026-12-15
+## [0.1.0] - 2026-12-15
 
 First public GitHub release of the current workbench.
 
@@ -53,19 +53,5 @@ First public GitHub release of the current workbench.
 - Contour overlays use the `contour` crate (d3-contour), Chaikin densify, Xiaolin Wu antialiased strokes, and rim filtering so isolines stay smooth without a domain-edge frame
 - Open file shows a clear error (and relies on drag-and-drop) when Linux has no portal/zenity backend
 - Export is a dropdown: choose CSV or PNG; each opens one save dialog
-
-## [0.1.0] - 2026-12-14
-
-### Added
-
-- Initial SciData Studio desktop workspace (Rust + GPUI Kit)
-- Dataset browser, variable inspector, plot workspace, and dimension slicing
-- Format adapters for NetCDF, HDF5, GRIB, and built-in Demo WRF data
-- CPU plot engine: line charts and heatmaps with colorbars
-- CSV and plot-image export entry points
-- English / 简体中文 UI strings with system-locale default
-- Light / dark themes with system-appearance default and toolbar cycling
-
-### Fixed
-
 - Heatmap color scale locked to the full time-series min/max so time steps stay comparable
+- Initial SciData Studio desktop workspace (Rust + GPUI Kit), format adapters, CPU plot engine, bilingual UI, and light/dark themes

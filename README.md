@@ -43,7 +43,7 @@ English UI shots below. For the Chinese interface, see [README.zh-CN.md](README.
 - Coordinate axes with units; cursor value probe; time stepping
 - Stats (min/max/mean/NaN); persisted sidebar connections (Close keeps the entry; Remove deletes it)
 - CSV (with coordinates) and PNG export
-- Lean CPU path (v0.0.1 release, sample `wrfout_demo.nc`): open ~5 ms, heatmap 960×640 ~58 ms, headless peak RSS ~19 MB; GUI with plot ~186 MB on this Linux/lavapipe VM — see [docs/metrics.md](docs/metrics.md)
+- Lean CPU path (v0.1.0 release, sample `wrfout_demo.nc`): open ~5 ms, heatmap 960×640 ~58 ms, headless peak RSS ~19 MB; GUI with plot ~186 MB on this Linux/lavapipe VM — see [docs/metrics.md](docs/metrics.md)
 
 ## Performance
 
