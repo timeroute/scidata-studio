@@ -69,15 +69,20 @@ impl FormatReader for DemoReader {
     }
 
     fn can_open(&self, path: &Path) -> bool {
+        // Exact demo URI / sample name only — do not match wrfout_demo_b.nc etc.
         path.to_string_lossy().starts_with("demo://")
-            || path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case("demo") || n.contains("wrfout_demo"))
+            || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                let lower = n.to_ascii_lowercase();
+                lower == "demo"
+                    || lower == "wrfout_demo"
+                    || lower == "wrfout_demo.nc"
+            })
     }
 
     fn open(&self, path: &Path) -> FormatResult<Dataset> {
         let mut ds = self.ensure()?.dataset;
+        // Fresh id per open so multiple demo paths do not clobber each other in the session map.
+        ds.id = DatasetId::new();
         if path != Path::new(DEMO_PATH) {
             ds.source = path.to_path_buf();
             ds.name = path
@@ -399,4 +404,28 @@ pub fn open_demo() -> FormatResult<(Arc<DemoReader>, Dataset)> {
     let reader = Arc::new(DemoReader::new());
     let dataset = reader.open(&DemoReader::demo_path())?;
     Ok((reader, dataset))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn can_open_exact_demo_names_only() {
+        let r = DemoReader::new();
+        assert!(r.can_open(Path::new("demo://wrf")));
+        assert!(r.can_open(Path::new("/tmp/wrfout_demo.nc")));
+        assert!(r.can_open(Path::new("wrfout_demo")));
+        assert!(!r.can_open(Path::new("/tmp/wrfout_demo_b.nc")));
+        assert!(!r.can_open(Path::new("/tmp/other.nc")));
+    }
+
+    #[test]
+    fn open_assigns_unique_dataset_ids() {
+        let r = DemoReader::new();
+        let a = r.open(Path::new("demo://a")).expect("open a");
+        let b = r.open(Path::new("demo://b")).expect("open b");
+        assert_ne!(a.id, b.id);
+    }
 }

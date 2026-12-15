@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Close individual files (catalog ×), Close all, and Close workspace without disturbing unrelated open files; opening a workspace merges into the session
 
+### Fixed
+
+- Opening a second file no longer replaces the first (Demo reader used a shared dataset id / overly broad path match)
+
 ### Changed
 
 - Empty start is workspace-first: center CTAs are Open file / Open workspace, with a persisted recent list

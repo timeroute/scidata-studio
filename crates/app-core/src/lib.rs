@@ -250,8 +250,28 @@ impl AppSession {
     }
 
     /// Open a scientific file. When `record_recent` is false (workspace restore),
-    /// the path is not added to the recent list.
+    /// the path is not added to the recent list. Reuses an already-open path.
     pub fn open_path_with_recent(&mut self, path: &Path, record_recent: bool) -> Result<DatasetId> {
+        let canonical = path.to_path_buf();
+        if let Some(existing) = self.find_open_by_path(&canonical) {
+            if record_recent {
+                let label = self
+                    .datasets
+                    .get(&existing)
+                    .map(|d| d.dataset.format.to_string())
+                    .unwrap_or_default();
+                self.touch_recent(canonical, RecentKind::File, label);
+            }
+            self.status = format!(
+                "Already open {}",
+                self.datasets
+                    .get(&existing)
+                    .map(|d| d.dataset.name.clone())
+                    .unwrap_or_else(|| path.display().to_string())
+            );
+            return Ok(existing);
+        }
+
         let (reader, dataset) = self
             .registry
             .open(path)
