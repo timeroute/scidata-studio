@@ -273,6 +273,21 @@ fn draw_contours(
 
     let stroke = Rgba::new(248, 248, 250, 235);
     let halo = Rgba::new(18, 20, 24, 140);
+    let eps_x = (x_hi - x_lo).abs() * 0.004;
+    let eps_y = (y_hi - y_lo).abs() * 0.004;
+    let on_edge = |x: f64, y: f64| {
+        (x - x_lo).abs() <= eps_x
+            || (x - x_hi).abs() <= eps_x
+            || (y - y_lo).abs() <= eps_y
+            || (y - y_hi).abs() <= eps_y
+    };
+    let inset = 2i32;
+    let inside = |p: (i32, i32)| {
+        p.0 >= plot_x0 as i32 + inset
+            && p.0 <= (plot_x0 + plot_w) as i32 - inset
+            && p.1 >= plot_y0 as i32 + inset
+            && p.1 <= (plot_y0 + plot_h) as i32 - inset
+    };
 
     for line in &lines {
         for ls in &line.geometry().0 {
@@ -281,9 +296,15 @@ fn draw_contours(
                 continue;
             }
             for w in coords.windows(2) {
+                // Drop domain-edge hugging segments (look like a dashed frame).
+                if on_edge(w[0].x, w[0].y) && on_edge(w[1].x, w[1].y) {
+                    continue;
+                }
                 let p0 = to_px(w[0].x, w[0].y);
                 let p1 = to_px(w[1].x, w[1].y);
-                // Soft halo for contrast on bright/dark colormaps.
+                if !inside(p0) || !inside(p1) {
+                    continue;
+                }
                 fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, halo);
                 fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, halo);
                 fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
