@@ -231,47 +231,99 @@ fn draw_contours(
     y_lo: f64,
     y_hi: f64,
 ) {
-    let levels = 6usize;
+    // Marching squares with continuous segments (8 interior levels).
+    let levels = 8usize;
     let span = (vmax - vmin).abs().max(f64::EPSILON);
-    let stroke = Rgba::new(255, 255, 255, 180);
+    let stroke = Rgba::new(250, 250, 250, 230);
+    let stroke_dim = Rgba::new(20, 20, 24, 160);
+
+    let to_px = |x: f64, y: f64| -> (i32, i32) {
+        let u = ((x - x_lo) / (x_hi - x_lo).abs().max(f64::EPSILON)) as f32;
+        let v = ((y_hi - y) / (y_hi - y_lo).abs().max(f64::EPSILON)) as f32;
+        (
+            (plot_x0 + u.clamp(0.0, 1.0) * plot_w) as i32,
+            (plot_y0 + v.clamp(0.0, 1.0) * plot_h) as i32,
+        )
+    };
+
+    let lerp_edge = |va: f64, vb: f64, level: f64, xa: f64, ya: f64, xb: f64, yb: f64| -> Option<(f64, f64)> {
+        if !va.is_finite() || !vb.is_finite() {
+            return None;
+        }
+        if (va - level) * (vb - level) > 0.0 {
+            return None;
+        }
+        let denom = (vb - va).abs().max(f64::EPSILON);
+        let t = ((level - va) / denom).clamp(0.0, 1.0);
+        Some((xa + (xb - xa) * t, ya + (yb - ya) * t))
+    };
+
+    let stroke_seg = |fb: &mut Framebuffer, p0: (i32, i32), p1: (i32, i32)| {
+        // Slight halo so lines stay readable on both light and dark colormaps.
+        fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, stroke_dim);
+        fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, stroke_dim);
+        fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
+        fb.line(p0.0 - 1, p0.1, p1.0 - 1, p1.1, stroke);
+    };
+
     for level_i in 1..levels {
         let level = vmin + span * level_i as f64 / levels as f64;
         for j in 0..ny.saturating_sub(1) {
             for i in 0..nx.saturating_sub(1) {
-                let a = values[j * nx + i];
-                let b = values[j * nx + i + 1];
-                let c = values[(j + 1) * nx + i];
-                if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+                let va = values[j * nx + i];
+                let vb = values[j * nx + i + 1];
+                let vc = values[(j + 1) * nx + i];
+                let vd = values[(j + 1) * nx + i + 1];
+                if ![va, vb, vc, vd].iter().all(|v| v.is_finite()) {
                     continue;
                 }
-                let crosses_ab = (a - level) * (b - level) <= 0.0;
-                let crosses_ac = (a - level) * (c - level) <= 0.0;
-                if !crosses_ab && !crosses_ac {
-                    continue;
-                }
+
                 let xa = coord_or_index(data, 1, i, x_lo, x_hi, nx);
                 let xb = coord_or_index(data, 1, i + 1, x_lo, x_hi, nx);
                 let ya = coord_or_index(data, 0, j, y_lo, y_hi, ny);
                 let yc = coord_or_index(data, 0, j + 1, y_lo, y_hi, ny);
-                let to_px = |x: f64, y: f64| -> (i32, i32) {
-                    let u = ((x - x_lo) / (x_hi - x_lo).abs().max(f64::EPSILON)) as f32;
-                    let v = ((y_hi - y) / (y_hi - y_lo).abs().max(f64::EPSILON)) as f32;
-                    (
-                        (plot_x0 + u.clamp(0.0, 1.0) * plot_w) as i32,
-                        (plot_y0 + v.clamp(0.0, 1.0) * plot_h) as i32,
-                    )
-                };
-                if crosses_ab {
-                    let t = ((level - a) / (b - a).abs().max(f64::EPSILON)).clamp(0.0, 1.0);
-                    let x = xa + (xb - xa) * t;
-                    let (px, py) = to_px(x, ya);
-                    fb.fill_rect(px - 1, py - 1, px + 1, py + 1, stroke);
+
+                // Cell corners: a(top-left) b(top-right) d(bottom-right) c(bottom-left)
+                // in image-row order (j increases downward in array).
+                let top = lerp_edge(va, vb, level, xa, ya, xb, ya);
+                let bottom = lerp_edge(vc, vd, level, xa, yc, xb, yc);
+                let left = lerp_edge(va, vc, level, xa, ya, xa, yc);
+                let right = lerp_edge(vb, vd, level, xb, ya, xb, yc);
+
+                let above = |v: f64| v >= level;
+                let mut code = 0u8;
+                if above(va) {
+                    code |= 1;
                 }
-                if crosses_ac {
-                    let t = ((level - a) / (c - a).abs().max(f64::EPSILON)).clamp(0.0, 1.0);
-                    let y = ya + (yc - ya) * t;
-                    let (px, py) = to_px(xa, y);
-                    fb.fill_rect(px - 1, py - 1, px + 1, py + 1, stroke);
+                if above(vb) {
+                    code |= 2;
+                }
+                if above(vd) {
+                    code |= 4;
+                }
+                if above(vc) {
+                    code |= 8;
+                }
+
+                // Marching-squares edge pairs (ambiguous cases 5/10 pick one pairing).
+                let pairs: &[(usize, usize)] = match code {
+                    0 | 15 => &[],
+                    1 | 14 => &[(0, 3)],       // top-left: top + left
+                    2 | 13 => &[(0, 1)],       // top-right: top + right
+                    3 | 12 => &[(3, 1)],       // top edge band: left + right
+                    4 | 11 => &[(1, 2)],       // bottom-right: right + bottom
+                    6 | 9 => &[(0, 2)],        // right band / left band via top-bottom
+                    7 | 8 => &[(3, 2)],        // bottom-left: left + bottom
+                    5 => &[(0, 1), (3, 2)],    // saddle
+                    10 => &[(0, 3), (1, 2)],   // saddle
+                    _ => &[],
+                };
+
+                let pts = [top, right, bottom, left];
+                for &(ia, ib) in pairs {
+                    if let (Some(pa), Some(pb)) = (pts[ia], pts[ib]) {
+                        stroke_seg(fb, to_px(pa.0, pa.1), to_px(pb.0, pb.1));
+                    }
                 }
             }
         }
