@@ -23,10 +23,10 @@
       <nav class="nav" aria-label="Primary">
         <a class="brand" href="./">SciData Studio <span>Workbench</span></a>
         <div class="nav-links">
+          <a href="#download">Download</a>
           <a href="#workflow">Workflow</a>
           <a href="#performance">Performance</a>
           <a href="#gallery">Gallery</a>
-          <a href="#get-started">Get started</a>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
           <div class="lang-switch" aria-label="Language">
             <a href="./" aria-current="page">EN</a>
@@ -47,10 +47,10 @@
             only when you need a figure.
           </p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="https://github.com/timeroute/scidata-studio">
+            <a class="btn btn-primary" href="#download">Download v0.1.0</a>
+            <a class="btn btn-ghost" href="https://github.com/timeroute/scidata-studio">
               View on GitHub
             </a>
-            <a class="btn btn-ghost" href="#get-started">Build from source</a>
           </div>
           <p class="meta-line">Rust · GPUI Kit · Plot Engine · Apache-2.0</p>
         </div>
@@ -187,22 +187,64 @@
         </div>
       </section>
 
-      <section id="get-started" class="cta-band" aria-label="Get started">
-        <h2>Download or build</h2>
-        <p>
-          Grab platform packages from GitHub Releases — Linux
-          <strong>.deb</strong>/<strong>.rpm</strong>, macOS
-          <strong>.dmg</strong>, Windows installer <strong>.exe</strong>
-          (x86_64 and arm64) — or clone the repo and build with Cargo.
-        </p>
-        <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/timeroute/scidata-studio/releases">
-            Download releases
-          </a>
-          <a class="btn btn-ghost" href="https://github.com/timeroute/scidata-studio#download">
-            Package guide
-          </a>
+      <section id="download" aria-label="Download">
+        <div class="section-head">
+          <h2>Download v0.1.0</h2>
+          <p>
+            Installers for Linux, macOS, and Windows — x86_64 and arm64 for each
+            platform. Pick the package that matches your machine.
+          </p>
         </div>
+        <div class="download-grid">
+          <article class="download-platform">
+            <h3>Linux</h3>
+            <p class="platform-note">.deb and .rpm</p>
+            <div class="download-links">
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio_0.1.0-1_amd64.deb">
+                .deb <span class="download-arch">amd64</span>
+              </a>
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio_0.1.0-1_arm64.deb">
+                .deb <span class="download-arch">arm64</span>
+              </a>
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio-0.1.0-1.x86_64.rpm">
+                .rpm <span class="download-arch">x86_64</span>
+              </a>
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio-0.1.0-1.aarch64.rpm">
+                .rpm <span class="download-arch">aarch64</span>
+              </a>
+            </div>
+          </article>
+          <article class="download-platform">
+            <h3>macOS</h3>
+            <p class="platform-note">.dmg with SciData Studio.app</p>
+            <div class="download-links">
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio-0.1.0-macos-aarch64.dmg">
+                .dmg <span class="download-arch">Apple Silicon</span>
+              </a>
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio-0.1.0-macos-x86_64.dmg">
+                .dmg <span class="download-arch">Intel</span>
+              </a>
+            </div>
+          </article>
+          <article class="download-platform">
+            <h3>Windows</h3>
+            <p class="platform-note">Installer .exe</p>
+            <div class="download-links">
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio-0.1.0-windows-x86_64-setup.exe">
+                Setup <span class="download-arch">x86_64</span>
+              </a>
+              <a href="https://github.com/timeroute/scidata-studio/releases/download/v0.1.0/scidata-studio-0.1.0-windows-aarch64-setup.exe">
+                Setup <span class="download-arch">ARM64</span>
+              </a>
+            </div>
+          </article>
+        </div>
+        <p class="download-foot">
+          All assets:
+          <a href="https://github.com/timeroute/scidata-studio/releases/tag/v0.1.0">GitHub Release v0.1.0</a>
+          · Build from source:
+          <a href="https://github.com/timeroute/scidata-studio#run">repository guide</a>
+        </p>
       </section>
     </main>
 
