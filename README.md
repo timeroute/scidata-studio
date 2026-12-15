@@ -6,6 +6,32 @@ Cross-platform desktop app for scientific data analysis and visualization. Built
 
 Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu reserved).
 
+<p align="center">
+  <img src="docs/screenshots/en-light-home.png" alt="SciData Studio welcome screen (English, light theme)" width="920">
+</p>
+
+## Screenshots
+
+English UI shots below. For the Chinese interface, see [README.zh-CN.md](README.zh-CN.md).
+
+### Welcome — light / dark
+
+| Light | Dark |
+| --- | --- |
+| ![Welcome light](docs/screenshots/en-light-home.png) | ![Welcome dark](docs/screenshots/en-dark-home.png) |
+
+### Workflow — Data and Plot
+
+| Data tab | Plot tab |
+| --- | --- |
+| ![Data tab](docs/screenshots/en-light-data.png) | ![Plot tab](docs/screenshots/en-light-plot.png) |
+
+### Settings — language & theme
+
+<p align="center">
+  <img src="docs/screenshots/en-light-settings.png" alt="Settings dialog (English, light)" width="720">
+</p>
+
 ## Features
 
 - Desktop workbench: sidebar connections, Data / Plot tabs, plot settings panel (type, colormap, slice, statistics). Compare mode is disabled in this release.
@@ -84,7 +110,7 @@ cargo run -p scidata-studio
 
 On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. File dialogs use OS natives via `rfd` (Windows / macOS dialogs; Linux `xdg-desktop-portal`). If the system picker is missing, drag files onto the window.
 
-At launch the shell already shows toolbar, sidebar, and content (version / about). Typical flow:
+At launch the shell already shows toolbar, sidebar, and a workbench welcome. Typical flow:
 
 1. Use the toolbar **Open files**, or drag a `.nc` / `.h5` / `.grib2` onto the window — opened paths stay in the sidebar connection list
 2. Opening files (toolbar or drag-and-drop) automatically opens a **Data** tab; a saved connection can also be double-clicked / right-clicked **Open**. Right-click **Close file** unloads data but keeps the entry; **Remove** deletes the saved connection
@@ -92,6 +118,10 @@ At launch the shell already shows toolbar, sidebar, and content (version / about
 4. Step time with **◀ Time / Time ▶** when a plot exists
 5. Use **Settings** for language and theme
 6. Use **Export ▾** to save CSV or a plot PNG
+
+<p align="center">
+  <img src="docs/screenshots/en-light-plot.png" alt="Heatmap plot with in-tab settings (English, light)" width="920">
+</p>
 
 ### Generate a sample NetCDF
 

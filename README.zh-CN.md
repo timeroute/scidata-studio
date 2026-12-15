@@ -6,6 +6,32 @@
 
 技术路线：**Rust + GPUI Kit + 独立 Plot Engine（CPU 渲染，预留 wgpu）**。
 
+<p align="center">
+  <img src="docs/screenshots/zh-light-home.png" alt="SciData Studio 欢迎页（中文 · 日间）" width="920">
+</p>
+
+## 界面截图
+
+以下为中文界面。英文界面见 [README.md](README.md)。
+
+### 欢迎页 — 日间 / 夜间
+
+| 日间 | 夜间 |
+| --- | --- |
+| ![欢迎页日间](docs/screenshots/zh-light-home.png) | ![欢迎页夜间](docs/screenshots/zh-dark-home.png) |
+
+### 工作流 — 数据与绘图
+
+| 数据标签 | 绘图标签 |
+| --- | --- |
+| ![数据标签](docs/screenshots/zh-light-data.png) | ![绘图标签](docs/screenshots/zh-light-plot.png) |
+
+### 设置 — 语言与主题
+
+<p align="center">
+  <img src="docs/screenshots/zh-dark-settings.png" alt="设置对话框（中文 · 夜间）" width="720">
+</p>
+
 ## 当前能力
 
 - 桌面工作台：侧栏连接管理、数据 / 绘图标签、绘图设置面板（类型、色标、切片、统计）；本版本不启用对比模式
@@ -84,7 +110,7 @@ cargo run -p scidata-studio
 
 无独立 GPU 的 Linux 下，`scripts/env.sh` 会自动指向 lavapipe ICD。文件对话框通过 `rfd` 调用系统原生接口（Windows / macOS 原生框；Linux 为 `xdg-desktop-portal`）。若系统选择器不可用，请将文件拖入窗口。
 
-启动即显示工具栏、侧栏与内容区（版本 / 关于）。典型流程：
+启动即显示工具栏、侧栏与工作台欢迎页。典型流程：
 
 1. 用工具栏 **打开文件**，或将 `.nc` / `.h5` / `.grib2` 拖入窗口 — 打开过的路径会保留在侧栏连接列表
 2. 通过工具栏打开或拖入文件会自动打开 **数据** 标签；侧栏已保存连接也可双击 / 右键 **打开**。右键 **关闭文件** 卸载数据但保留记录；**移除** 删除侧栏条目
@@ -92,6 +118,10 @@ cargo run -p scidata-studio
 4. 有图表后可用 **◀ 时次 / 时次 ▶** 切换时间步
 5. **设置** 中可改语言与主题
 6. 用 **导出 ▾** 分别保存 CSV 或绘图 PNG
+
+<p align="center">
+  <img src="docs/screenshots/zh-light-plot.png" alt="热力图与标签内设置（中文 · 日间）" width="920">
+</p>
 
 ### 生成样例 NetCDF
 
