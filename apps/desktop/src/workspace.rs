@@ -643,6 +643,23 @@ impl StudioApp {
         self.after_close(cx);
     }
 
+    fn reveal_connection_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match file_pick::reveal_in_file_manager(path) {
+            Ok(()) => {
+                self.session.set_status(format!(
+                    "{} {}",
+                    t("status.reveal_location", self.locale),
+                    path.display()
+                ));
+                self.error = "".into();
+            }
+            Err(err) => {
+                self.error = format!("{}: {err}", t("error.reveal_location", self.locale)).into();
+            }
+        }
+        cx.notify();
+    }
+
     fn after_close(&mut self, cx: &mut Context<Self>) {
         self.expanded_datasets
             .retain(|id| self.session.dataset(*id).is_some());
@@ -1745,6 +1762,7 @@ fn catalog_rail(
                                     let path = path.clone();
                                     let open_label = t("action.open_connection", locale);
                                     let close_label = t("action.close_file", locale);
+                                    let reveal_label = t("action.reveal_location", locale);
                                     let remove_label = t("action.remove_connection", locale);
                                     move |menu, _, _| {
                                         menu.item(
@@ -1773,6 +1791,17 @@ fn catalog_rail(
                                                         }
                                                     }
                                                 }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(reveal_label.clone()).on_click({
+                                                let app = app.clone();
+                                                let path = path.clone();
+                                                move |_, _, cx| {
+                                                    app.update(cx, |this, cx| {
+                                                        this.reveal_connection_path(&path, cx);
+                                                    });
+                                                }
+                                            }),
                                         )
                                         .separator()
                                         .item(
