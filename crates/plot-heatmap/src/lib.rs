@@ -259,19 +259,19 @@ fn draw_contours(
         return;
     };
 
-    let to_px = |gx: f64, gy: f64| -> (i32, i32) {
+    let to_px = |gx: f64, gy: f64| -> (f32, f32) {
         let x = gx * x_step + x_origin;
         let y = gy * y_step + y_origin;
         let u = ((x - x_lo) / (x_hi - x_lo).abs().max(f64::EPSILON)) as f32;
         let v = ((y_hi - y) / (y_hi - y_lo).abs().max(f64::EPSILON)) as f32;
         (
-            (plot_x0 + u.clamp(0.0, 1.0) * plot_w) as i32,
-            (plot_y0 + v.clamp(0.0, 1.0) * plot_h) as i32,
+            plot_x0 + u.clamp(0.0, 1.0) * plot_w,
+            plot_y0 + v.clamp(0.0, 1.0) * plot_h,
         )
     };
 
-    let stroke = Rgba::new(248, 248, 250, 235);
-    let halo = Rgba::new(18, 20, 24, 140);
+    let stroke = Rgba::new(252, 252, 255, 245);
+    let halo = Rgba::new(12, 14, 18, 110);
     let rim = |gx: f64, gy: f64| {
         gx <= 0.6 || gy <= 0.6 || gx >= nx as f64 - 0.6 || gy >= ny as f64 - 0.6
     };
@@ -288,13 +288,14 @@ fn draw_contours(
                     run.clear();
                     return;
                 }
-                let smooth = chaikin(run, 2);
-                for w in smooth.windows(2) {
-                    let p0 = to_px(w[0].0, w[0].1);
-                    let p1 = to_px(w[1].0, w[1].1);
-                    fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, halo);
-                    fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, halo);
-                    fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
+                let smooth = chaikin(run, 3);
+                let screen: Vec<(f32, f32)> = smooth.iter().map(|&(gx, gy)| to_px(gx, gy)).collect();
+                let densified = densify_screen(&screen, 1.25);
+                for w in densified.windows(2) {
+                    let (x0, y0) = w[0];
+                    let (x1, y1) = w[1];
+                    fb.stroke_aa(x0, y0, x1, y1, halo, 3.2);
+                    fb.stroke_aa(x0, y0, x1, y1, stroke, 1.8);
                 }
                 run.clear();
             };
@@ -329,6 +330,33 @@ fn chaikin(points: &[(f64, f64)], iterations: usize) -> Vec<(f64, f64)> {
         pts = next;
     }
     pts
+}
+
+/// Resample a screen-space polyline so consecutive points are ~`step_px` apart.
+fn densify_screen(points: &[(f32, f32)], step_px: f32) -> Vec<(f32, f32)> {
+    if points.len() < 2 {
+        return points.to_vec();
+    }
+    let step = step_px.max(0.5);
+    let mut out = Vec::with_capacity(points.len() * 2);
+    out.push(points[0]);
+    for w in points.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist <= step {
+            out.push((x1, y1));
+            continue;
+        }
+        let n = (dist / step).ceil() as i32;
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            out.push((x0 + dx * t, y0 + dy * t));
+        }
+    }
+    out
 }
 
 fn grid_axis(

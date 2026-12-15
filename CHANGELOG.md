@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Contour overlays use the `contour` crate (d3-contour), Chaikin smoothing, and rim filtering so isolines stay smooth without a domain-edge frame
+- Contour overlays use the `contour` crate (d3-contour), Chaikin densify, Xiaolin Wu antialiased strokes, and rim filtering so isolines stay smooth without a domain-edge frame
 - Open file falls back to Enter path when Linux has no portal/zenity backend
 - Export is a dropdown: choose CSV or PNG; each opens one save dialog
 

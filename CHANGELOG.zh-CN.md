@@ -28,7 +28,7 @@
 
 ### 修复
 
-- 等值线改用 `contour` 库（d3-contour）、Chaikin 平滑，并过滤域边界段，避免锯齿外框
+- 等值线改用 `contour` 库（d3-contour）、Chaikin 加密、Xiaolin Wu 抗锯齿描边，并过滤域边界段，避免锯齿外框
 - Linux 无 portal/zenity 后端时，「打开文件」回退到输入路径，不再静默失败
 - 「导出」改为下拉菜单，可分别选择 CSV 或 PNG，各自只弹一次保存框
 
