@@ -10,7 +10,7 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 
 - Desktop workbench: catalog, Inspect (copyable metadata), Visualize, inspector / slice / stats
 - Bilingual UI (English / 简体中文) and light / dark themes (follow system by default)
-- Progressive workflow: empty start → open file(s) → inspect → plot on demand
+- Progressive workflow: empty start (Open file / Open workspace + recent) → inspect → plot on demand
 - Formats: NetCDF (groups), HDF5 (named dims / coords), GRIB (parameter semantics), Demo
 - Editable slices: All / Index / Range with stride
 - Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines), vector speed √(u²+v²)

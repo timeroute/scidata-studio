@@ -39,10 +39,38 @@ struct OpenDataset {
     reader: Arc<dyn format_api::FormatReader>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentKind {
+    File,
+    Workspace,
+}
+
+impl RecentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Workspace => "workspace",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecentFile {
+pub struct RecentEntry {
     pub path: PathBuf,
-    pub format: String,
+    pub kind: RecentKind,
+    /// Format / badge text (e.g. NetCDF, or "workspace").
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Backward-compatible name for older references.
+pub type RecentFile = RecentEntry;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct RecentStore {
+    version: u32,
+    entries: Vec<RecentEntry>,
 }
 
 pub struct AppSession {
@@ -51,7 +79,7 @@ pub struct AppSession {
     plots: Vec<PlotDocument>,
     active_plot: Option<usize>,
     cache: SliceCache,
-    recent: Vec<RecentFile>,
+    recent: Vec<RecentEntry>,
     status: String,
 }
 
@@ -64,7 +92,7 @@ impl AppSession {
         #[cfg(feature = "hdf5")]
         registry.register(Arc::new(Hdf5Reader::new()));
         registry.register(Arc::new(GribReader::new()));
-        Self {
+        let mut session = Self {
             registry,
             datasets: HashMap::new(),
             plots: Vec::new(),
@@ -72,7 +100,75 @@ impl AppSession {
             cache: SliceCache::new(64),
             recent: Vec::new(),
             status: "Ready".into(),
+        };
+        session.load_recent();
+        session
+    }
+
+    fn recent_store_path() -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        Some(PathBuf::from(home).join(".config/scidata-studio/recent.json"))
+    }
+
+    fn load_recent(&mut self) {
+        let Some(path) = Self::recent_store_path() else {
+            return;
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        // Prefer v1 store; also accept a bare array of legacy {path,format} objects.
+        if let Ok(store) = serde_json::from_str::<RecentStore>(&text) {
+            self.recent = store.entries;
+            self.recent.truncate(12);
+            return;
         }
+        #[derive(Deserialize)]
+        struct Legacy {
+            path: PathBuf,
+            format: String,
+        }
+        if let Ok(legacy) = serde_json::from_str::<Vec<Legacy>>(&text) {
+            self.recent = legacy
+                .into_iter()
+                .map(|e| RecentEntry {
+                    path: e.path,
+                    kind: RecentKind::File,
+                    label: e.format,
+                })
+                .take(12)
+                .collect();
+        }
+    }
+
+    fn persist_recent(&self) {
+        let Some(path) = Self::recent_store_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let store = RecentStore {
+            version: 1,
+            entries: self.recent.clone(),
+        };
+        if let Ok(json) = serde_json::to_string_pretty(&store) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+
+    pub fn touch_recent(&mut self, path: PathBuf, kind: RecentKind, label: impl Into<String>) {
+        self.recent.retain(|e| e.path != path);
+        self.recent.insert(
+            0,
+            RecentEntry {
+                path,
+                kind,
+                label: label.into(),
+            },
+        );
+        self.recent.truncate(12);
+        self.persist_recent();
     }
 
     pub fn status(&self) -> &str {
@@ -116,29 +212,34 @@ impl AppSession {
         }
     }
 
-    pub fn recent(&self) -> &[RecentFile] {
+    pub fn recent(&self) -> &[RecentEntry] {
         &self.recent
     }
 
     pub fn open_demo(&mut self) -> Result<DatasetId> {
-        self.open_path(&DemoReader::demo_path())
+        self.open_path_with_recent(&DemoReader::demo_path(), true)
     }
 
     pub fn open_path(&mut self, path: &Path) -> Result<DatasetId> {
+        self.open_path_with_recent(path, true)
+    }
+
+    /// Open a scientific file. When `record_recent` is false (workspace restore),
+    /// the path is not added to the recent list.
+    pub fn open_path_with_recent(&mut self, path: &Path, record_recent: bool) -> Result<DatasetId> {
         let (reader, dataset) = self
             .registry
             .open(path)
             .with_context(|| format!("failed to open {}", path.display()))?;
         let id = dataset.id;
         info!(%id, name = %dataset.name, format = %dataset.format, "opened dataset");
-        self.recent.insert(
-            0,
-            RecentFile {
-                path: dataset.source.clone(),
-                format: dataset.format.to_string(),
-            },
-        );
-        self.recent.truncate(12);
+        if record_recent {
+            self.touch_recent(
+                dataset.source.clone(),
+                RecentKind::File,
+                dataset.format.to_string(),
+            );
+        }
         self.status = format!("Opened {} ({})", dataset.name, dataset.format);
         self.datasets.insert(
             id,
@@ -580,7 +681,7 @@ impl AppSession {
     }
 
     pub fn save_workspace(
-        &self,
+        &mut self,
         path: &Path,
         selected_path: Option<PathBuf>,
         selected_variable: Option<String>,
@@ -588,6 +689,7 @@ impl AppSession {
         let snap = self.to_snapshot(selected_path, selected_variable);
         let json = serde_json::to_string_pretty(&snap)?;
         std::fs::write(path, json)?;
+        self.touch_recent(path.to_path_buf(), RecentKind::Workspace, "workspace");
         Ok(())
     }
 
@@ -603,7 +705,7 @@ impl AppSession {
 
         let mut path_to_id = HashMap::<PathBuf, DatasetId>::new();
         for path in &snap.files {
-            match self.open_path(path) {
+            match self.open_path_with_recent(path, false) {
                 Ok(id) => {
                     path_to_id.insert(path.clone(), id);
                 }
@@ -653,7 +755,9 @@ impl AppSession {
     pub fn load_workspace_file(&mut self, path: &Path) -> Result<(Option<DatasetId>, Option<String>)> {
         let text = std::fs::read_to_string(path)?;
         let snap: WorkspaceSnapshot = serde_json::from_str(&text)?;
-        self.restore_workspace(snap)
+        let result = self.restore_workspace(snap)?;
+        self.touch_recent(path.to_path_buf(), RecentKind::Workspace, "workspace");
+        Ok(result)
     }
 
     /// Resolve array for a plot, including derived vector-speed titles `speed(U,V)`.

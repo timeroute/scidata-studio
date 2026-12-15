@@ -2,7 +2,7 @@ use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_core::AppSession;
+use app_core::{AppSession, RecentEntry, RecentKind};
 use data_core::{DataArray, DatasetId, DimSel, VariableMetadata};
 use data_processing::ArrayStats;
 use gpui_kit::component::{
@@ -619,7 +619,11 @@ impl StudioApp {
         let Some(path) = file_pick::pick_workspace_file(&t("action.open_workspace", locale)) else {
             return;
         };
-        match self.session.load_workspace_file(&path) {
+        self.open_workspace_path(&path, cx);
+    }
+
+    fn open_workspace_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match self.session.load_workspace_file(path) {
             Ok((ds, var)) => {
                 self.selected_dataset = ds;
                 self.selected_variable = var;
@@ -635,6 +639,27 @@ impl StudioApp {
             Err(err) => {
                 self.error = format!("{err:#}").into();
                 cx.notify();
+            }
+        }
+    }
+
+    fn open_recent(&mut self, entry: RecentEntry, window: &mut Window, cx: &mut Context<Self>) {
+        match entry.kind {
+            RecentKind::Workspace => self.open_workspace_path(&entry.path, cx),
+            RecentKind::File => {
+                if entry.path.exists() {
+                    self.open_path(&entry.path, cx);
+                } else {
+                    self.error = format!(
+                        "{}: {}",
+                        t("error.recent_missing", self.locale),
+                        entry.path.display()
+                    )
+                    .into();
+                    // Still offer path dialog as a recovery path.
+                    let _ = window;
+                    cx.notify();
+                }
             }
         }
     }
@@ -975,6 +1000,7 @@ impl Render for StudioApp {
         let path_input = self.path_input.clone();
         let main_tab = self.main_tab;
         let empty = self.session.datasets().is_empty();
+        let recent: Vec<RecentEntry> = self.session.recent().to_vec();
 
         let datasets: Vec<(DatasetId, String, String)> = self
             .session
@@ -1067,9 +1093,9 @@ impl Render for StudioApp {
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_2().border_color(drop_accent).bg(drop_soft)
             })
-            .child(chrome_bar(locale, &colors, cx))
+            .child(chrome_bar(locale, empty, &colors, cx))
             .child(if empty {
-                hero_empty(locale, &colors, cx).into_any_element()
+                hero_empty(locale, &recent, &colors, cx).into_any_element()
             } else {
                 workbench(
                     locale,
@@ -1115,6 +1141,7 @@ impl Render for StudioApp {
 
 fn chrome_bar(
     locale: Locale,
+    empty: bool,
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
@@ -1144,33 +1171,35 @@ fn chrome_bar(
                 .child(Label::new(APP_NAME).font_semibold().text_sm()),
         )
         .child(div().flex_1())
-        .child(
-            Button::new("open")
-                .label(t("action.open", locale))
-                .icon(IconName::FolderOpen)
-                .primary()
-                .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
-        )
-        .child(
-            Button::new("open-many")
-                .label(t("action.open_many", locale))
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.open_many_files(cx))),
-        )
-        .child(
-            Button::new("open-path")
-                .label(t("action.path", locale))
-                .ghost()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.show_path_dialog(window, cx);
-                })),
-        )
-        .child(
-            Button::new("open-workspace")
-                .label(t("action.open_workspace", locale))
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
-        )
+        .when(!empty, |el| {
+            el.child(
+                Button::new("open")
+                    .label(t("action.open", locale))
+                    .icon(IconName::FolderOpen)
+                    .primary()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
+            )
+            .child(
+                Button::new("open-workspace")
+                    .label(t("action.open_workspace", locale))
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
+            )
+            .child(
+                Button::new("open-many")
+                    .label(t("action.open_many", locale))
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.open_many_files(cx))),
+            )
+            .child(
+                Button::new("open-path")
+                    .label(t("action.path", locale))
+                    .ghost()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_path_dialog(window, cx);
+                    })),
+            )
+        })
         .child(
             Button::new("settings")
                 .icon(IconName::Settings)
@@ -1184,9 +1213,11 @@ fn chrome_bar(
 
 fn hero_empty(
     locale: Locale,
+    recent: &[RecentEntry],
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let has_recent = !recent.is_empty();
     div()
         .relative()
         .flex()
@@ -1196,7 +1227,6 @@ fn hero_empty(
         .justify_center()
         .overflow_hidden()
         .bg(ConsoleColors::to_rgb(colors.hero_a))
-        // Atmospheric wash
         .child(
             div()
                 .absolute()
@@ -1204,7 +1234,6 @@ fn hero_empty(
                 .bg(ConsoleColors::to_rgb(colors.hero_b))
                 .opacity(0.55),
         )
-        // Soft lattice suggesting scientific arrays (decorative only).
         .child(
             div()
                 .absolute()
@@ -1214,7 +1243,7 @@ fn hero_empty(
                 .justify_between()
                 .py_16()
                 .px_12()
-                .opacity(0.22)
+                .opacity(0.18)
                 .children((0..5).map(|_| {
                     div()
                         .w_full()
@@ -1230,26 +1259,13 @@ fn hero_empty(
                 .items_center()
                 .gap_5()
                 .px_8()
-                .max_w(px(720.))
+                .w(px(560.))
+                .max_w(px(640.))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(14.))
-                                .h(px(14.))
-                                .rounded_sm()
-                                .bg(colors.accent_rgb()),
-                        )
-                        .child(
-                            Label::new(t("browse.hero", locale))
-                                .text_3xl()
-                                .font_semibold()
-                                .text_color(ConsoleColors::to_rgb(colors.ink)),
-                        ),
+                    Label::new(t("browse.hero", locale))
+                        .text_3xl()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.ink)),
                 )
                 .child(
                     Label::new(t("browse.sub", locale))
@@ -1261,9 +1277,9 @@ fn hero_empty(
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap_2()
+                        .gap_3()
                         .child(
-                            Button::new("hero-open")
+                            Button::new("hero-open-file")
                                 .label(t("action.open", locale))
                                 .icon(IconName::FolderOpen)
                                 .primary()
@@ -1273,57 +1289,107 @@ fn hero_empty(
                                 ),
                         )
                         .child(
-                            Button::new("hero-path")
-                                .label(t("action.path", locale))
+                            Button::new("hero-open-workspace")
+                                .label(t("action.open_workspace", locale))
                                 .large()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.show_path_dialog(window, cx);
-                                })),
+                                .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
                         ),
+                )
+                .child(
+                    Button::new("hero-path")
+                        .label(t("action.path", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_path_dialog(window, cx);
+                        })),
                 )
                 .child(
                     Label::new(t("drop.hint", locale))
                         .text_sm()
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
-                .child(
-                    div()
-                        .mt_4()
-                        .flex()
-                        .flex_row()
-                        .gap_3()
-                        .children(
-                            [
-                                ("browse.step1", "browse.step1.desc"),
-                                ("browse.step2", "browse.step2.desc"),
-                                ("browse.step3", "browse.step3.desc"),
-                            ]
-                            .into_iter()
-                            .map(|(title, desc)| {
+                .when(has_recent, |el| {
+                    el.child(
+                        div()
+                            .mt_2()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                Label::new(t("recent.title", locale))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
+                            )
+                            .children(recent.iter().take(8).enumerate().map(|(i, entry)| {
+                                let entry = entry.clone();
+                                let name = entry
+                                    .path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| entry.path.display().to_string());
+                                let kind_label = match entry.kind {
+                                    RecentKind::File => {
+                                        if entry.label.is_empty() {
+                                            t("recent.file", locale).to_string()
+                                        } else {
+                                            entry.label.clone()
+                                        }
+                                    }
+                                    RecentKind::Workspace => {
+                                        t("recent.workspace", locale).to_string()
+                                    }
+                                };
+                                let path_display = entry.path.display().to_string();
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .w(px(180.))
-                                    .p_3()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(ConsoleColors::to_rgb(colors.panel).opacity(0.85))
+                                    .id(ElementId::Name(format!("recent-{i}").into()))
+                                    .w_full()
+                                    .px_2()
+                                    .py_2()
+                                    .rounded_md()
+                                    .hover(|el| {
+                                        el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.7))
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_recent(entry.clone(), window, cx);
+                                    }))
                                     .child(
-                                        Label::new(t(title, locale))
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(colors.accent_rgb()),
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(
+                                                Label::new(name)
+                                                    .text_sm()
+                                                    .font_semibold()
+                                                    .text_color(ConsoleColors::to_rgb(colors.ink)),
+                                            )
+                                            .child(
+                                                Label::new(kind_label)
+                                                    .text_xs()
+                                                    .text_color(colors.accent_rgb()),
+                                            ),
                                     )
                                     .child(
-                                        Label::new(t(desc, locale))
+                                        Label::new(path_display)
                                             .text_xs()
                                             .text_color(ConsoleColors::to_rgb(colors.muted)),
                                     )
-                            }),
-                        ),
-                ),
+                            })),
+                    )
+                })
+                .when(!has_recent, |el| {
+                    el.child(
+                        Label::new(t("recent.empty", locale))
+                            .text_sm()
+                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                    )
+                }),
         )
 }
 
