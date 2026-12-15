@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 1D plots: Line/Scatter type switch and X-axis dimension picker; indexed dims steppable in the inspector
 - Large 2D fields: automatic display stride (~1M cells) plus NetCDF/HDF5 hyperslab reads
 
+### Added
+
+- Close individual files (catalog ×), Close all, and Close workspace without disturbing unrelated open files; opening a workspace merges into the session
+
 ### Changed
 
 - Empty start is workspace-first: center CTAs are Open file / Open workspace, with a persisted recent list

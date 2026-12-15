@@ -656,11 +656,66 @@ impl StudioApp {
                         entry.path.display()
                     )
                     .into();
-                    // Still offer path dialog as a recovery path.
                     let _ = window;
                     cx.notify();
                 }
             }
+        }
+    }
+
+    fn after_close(&mut self, cx: &mut Context<Self>) {
+        if self.session.datasets().is_empty() {
+            self.selected_dataset = None;
+            self.selected_variable = None;
+            self.plot_image = None;
+            self.last_array = None;
+            self.main_tab = MainTab::Data;
+            self.interaction = InteractionState::default();
+            self.probe_text = t("plot.probe_hint", self.locale).into();
+            self.axis_caption = "".into();
+            self.stats_text = "".into();
+            self.compare_mode = false;
+            cx.notify();
+            return;
+        }
+        if self
+            .selected_dataset
+            .is_some_and(|id| self.session.dataset(id).is_none())
+        {
+            let next = self.session.datasets().first().map(|d| d.id);
+            self.selected_dataset = next;
+            self.selected_variable = next.and_then(|id| {
+                self.session
+                    .dataset(id)
+                    .and_then(|d| d.variables().first().map(|v| v.name.clone()))
+            });
+        }
+        if self.session.active_plot().is_some() {
+            self.rebuild_plot(cx);
+        } else {
+            self.plot_image = None;
+            self.last_array = None;
+            cx.notify();
+        }
+    }
+
+    fn close_dataset_id(&mut self, id: DatasetId, cx: &mut Context<Self>) {
+        if self.session.close_dataset(id) {
+            self.after_close(cx);
+        }
+    }
+
+    fn close_all(&mut self, cx: &mut Context<Self>) {
+        self.session.close_all_datasets();
+        self.after_close(cx);
+    }
+
+    fn close_active_workspace(&mut self, cx: &mut Context<Self>) {
+        if self.session.close_active_workspace() > 0 {
+            self.after_close(cx);
+        } else {
+            self.error = t("error.no_workspace", self.locale).into();
+            cx.notify();
         }
     }
 
@@ -1001,6 +1056,11 @@ impl Render for StudioApp {
         let main_tab = self.main_tab;
         let empty = self.session.datasets().is_empty();
         let recent: Vec<RecentEntry> = self.session.recent().to_vec();
+        let has_workspace = self.session.active_workspace().is_some();
+        let workspace_label = self
+            .session
+            .active_workspace()
+            .and_then(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()));
 
         let datasets: Vec<(DatasetId, String, String)> = self
             .session
@@ -1093,7 +1153,7 @@ impl Render for StudioApp {
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_2().border_color(drop_accent).bg(drop_soft)
             })
-            .child(chrome_bar(locale, empty, &colors, cx))
+            .child(chrome_bar(locale, empty, has_workspace, &colors, cx))
             .child(if empty {
                 hero_empty(locale, &recent, &colors, cx).into_any_element()
             } else {
@@ -1119,6 +1179,8 @@ impl Render for StudioApp {
                     error.clone(),
                     active_plot.as_ref(),
                     &dims,
+                    has_workspace,
+                    workspace_label.as_deref(),
                     cx,
                 )
                 .into_any_element()
@@ -1142,6 +1204,7 @@ impl Render for StudioApp {
 fn chrome_bar(
     locale: Locale,
     empty: bool,
+    has_workspace: bool,
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
@@ -1199,6 +1262,20 @@ fn chrome_bar(
                         this.show_path_dialog(window, cx);
                     })),
             )
+            .child(
+                Button::new("close-all")
+                    .label(t("action.close_all", locale))
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.close_all(cx))),
+            )
+            .when(has_workspace, |el| {
+                el.child(
+                    Button::new("close-workspace")
+                        .label(t("action.close_workspace", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.close_active_workspace(cx))),
+                )
+            })
         })
         .child(
             Button::new("settings")
@@ -1415,6 +1492,8 @@ fn workbench(
     error: SharedString,
     active_plot: Option<&plot_core::PlotDocument>,
     dims: &[(String, DimSel)],
+    has_workspace: bool,
+    workspace_label: Option<&str>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
@@ -1429,6 +1508,8 @@ fn workbench(
             variables,
             selected_ds,
             selected_var,
+            has_workspace,
+            workspace_label,
             cx,
         ))
         .child(
@@ -1484,6 +1565,8 @@ fn catalog_rail(
     variables: &[(String, String, String)],
     selected_ds: Option<DatasetId>,
     selected_var: Option<&str>,
+    has_workspace: bool,
+    workspace_label: Option<&str>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     div()
@@ -1495,7 +1578,56 @@ fn catalog_rail(
         .border_color(cx.theme().border)
         .bg(ConsoleColors::to_rgb(colors.panel))
         .child(rail_label(t("panel.catalog", locale), colors))
-        .child(rail_label(t("panel.datasets", locale), colors))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .pt_2()
+                .child(
+                    Label::new(t("panel.datasets", locale).to_ascii_uppercase())
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_1()
+                        .when(has_workspace, |el| {
+                            el.child(
+                                Button::new("rail-close-ws")
+                                    .label(t("action.close_workspace", locale))
+                                    .ghost()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_active_workspace(cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("rail-close-all")
+                                .label(t("action.close_all", locale))
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.close_all(cx))),
+                        ),
+                ),
+        )
+        .when(has_workspace, |el| {
+            el.child(
+                Label::new(format!(
+                    "{} · {}",
+                    t("recent.workspace", locale),
+                    workspace_label.unwrap_or("…")
+                ))
+                .text_xs()
+                .px_3()
+                .pb_1()
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
+            )
+        })
         .child(
             div()
                 .flex()
@@ -1508,27 +1640,53 @@ fn catalog_rail(
                     div()
                         .id(ElementId::Name(format!("ds-{id}").into()))
                         .px_2()
-                        .py_2()
+                        .py_1p5()
                         .rounded_md()
                         .when(selected, |el| el.bg(ConsoleColors::to_rgb(colors.accent_soft)))
                         .hover(|el| el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.65)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_dataset = Some(id);
-                            this.selected_variable = this.session.dataset(id).and_then(|d| {
-                                d.variables().first().map(|v| v.name.clone())
-                            });
-                            this.main_tab = MainTab::Data;
-                            cx.notify();
-                        }))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .justify_between()
-                                .child(Label::new(name.clone()).text_sm().font_semibold())
-                                .child(format_pill(format.clone(), colors)),
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(format!("ds-select-{id}").into()))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_dataset = Some(id);
+                                            this.selected_variable =
+                                                this.session.dataset(id).and_then(|d| {
+                                                    d.variables().first().map(|v| v.name.clone())
+                                                });
+                                            this.main_tab = MainTab::Data;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    Label::new(name.clone())
+                                                        .text_sm()
+                                                        .font_semibold(),
+                                                )
+                                                .child(format_pill(format.clone(), colors)),
+                                        ),
+                                )
+                                .child(
+                                    Button::new(format!("close-ds-{id}"))
+                                        .label("×")
+                                        .ghost()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.close_dataset_id(id, cx);
+                                        })),
+                                ),
                         )
                 })),
         )

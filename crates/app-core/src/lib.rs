@@ -27,6 +27,9 @@ use uuid::Uuid;
 pub struct WorkspaceSnapshot {
     pub version: u32,
     pub files: Vec<PathBuf>,
+    /// Path → dataset id at save time (for stable plot remapping).
+    #[serde(default)]
+    pub file_ids: Vec<(PathBuf, String)>,
     pub selected_path: Option<PathBuf>,
     pub selected_variable: Option<String>,
     pub plots: Vec<PlotDocument>,
@@ -37,6 +40,8 @@ pub struct WorkspaceSnapshot {
 struct OpenDataset {
     dataset: Dataset,
     reader: Arc<dyn format_api::FormatReader>,
+    /// Workspace JSON this dataset was opened with, if any.
+    from_workspace: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +85,8 @@ pub struct AppSession {
     active_plot: Option<usize>,
     cache: SliceCache,
     recent: Vec<RecentEntry>,
+    /// Last workspace file loaded via Open workspace (for grouped close).
+    active_workspace: Option<PathBuf>,
     status: String,
 }
 
@@ -99,10 +106,28 @@ impl AppSession {
             active_plot: None,
             cache: SliceCache::new(64),
             recent: Vec::new(),
+            active_workspace: None,
             status: "Ready".into(),
         };
         session.load_recent();
         session
+    }
+
+    pub fn active_workspace(&self) -> Option<&Path> {
+        self.active_workspace.as_deref()
+    }
+
+    pub fn dataset_from_workspace(&self, id: DatasetId) -> Option<&Path> {
+        self.datasets
+            .get(&id)
+            .and_then(|d| d.from_workspace.as_deref())
+    }
+
+    pub fn find_open_by_path(&self, path: &Path) -> Option<DatasetId> {
+        self.datasets
+            .iter()
+            .find(|(_, d)| d.dataset.source == path)
+            .map(|(id, _)| *id)
     }
 
     fn recent_store_path() -> Option<PathBuf> {
@@ -246,6 +271,7 @@ impl AppSession {
             OpenDataset {
                 dataset,
                 reader,
+                from_workspace: None,
             },
         );
         Ok(id)
@@ -259,18 +285,85 @@ impl AppSession {
             .collect()
     }
 
-    pub fn close_dataset(&mut self, id: DatasetId) {
-        if let Some(ds) = self.datasets.remove(&id) {
-            self.cache.invalidate_dataset(&id.to_string());
-            self.plots
-                .retain(|p| p.dataset_id != id.to_string());
-            if self.plots.is_empty() {
-                self.active_plot = None;
-            } else {
-                self.active_plot = Some(0);
+    fn clamp_active_plot(&mut self) {
+        if self.plots.is_empty() {
+            self.active_plot = None;
+        } else if let Some(i) = self.active_plot {
+            if i >= self.plots.len() {
+                self.active_plot = Some(self.plots.len() - 1);
             }
-            self.status = format!("Closed {}", ds.dataset.name);
+        } else {
+            self.active_plot = Some(0);
         }
+    }
+
+    /// Close one dataset and its plots. Other open files are left untouched.
+    pub fn close_dataset(&mut self, id: DatasetId) -> bool {
+        let Some(ds) = self.datasets.remove(&id) else {
+            return false;
+        };
+        self.cache.invalidate_dataset(&id.to_string());
+        self.plots.retain(|p| p.dataset_id != id.to_string());
+        self.clamp_active_plot();
+        // Drop active workspace marker if nothing from it remains.
+        if let Some(ws) = &self.active_workspace {
+            let still = self
+                .datasets
+                .values()
+                .any(|d| d.from_workspace.as_ref() == Some(ws));
+            if !still {
+                self.active_workspace = None;
+            }
+        }
+        self.status = format!("Closed {}", ds.dataset.name);
+        true
+    }
+
+    /// Close every open dataset (return to empty session).
+    pub fn close_all_datasets(&mut self) {
+        let names: Vec<String> = self
+            .datasets
+            .values()
+            .map(|d| d.dataset.name.clone())
+            .collect();
+        self.datasets.clear();
+        self.plots.clear();
+        self.active_plot = None;
+        self.cache.clear();
+        self.active_workspace = None;
+        self.status = if names.is_empty() {
+            "Ready".into()
+        } else {
+            format!("Closed {} file(s)", names.len())
+        };
+    }
+
+    /// Close only datasets that belong to the given workspace file.
+    pub fn close_workspace(&mut self, workspace: &Path) -> usize {
+        let ids: Vec<DatasetId> = self
+            .datasets
+            .iter()
+            .filter(|(_, d)| d.from_workspace.as_deref() == Some(workspace))
+            .map(|(id, _)| *id)
+            .collect();
+        let n = ids.len();
+        for id in ids {
+            let _ = self.close_dataset(id);
+        }
+        if self.active_workspace.as_deref() == Some(workspace) {
+            self.active_workspace = None;
+        }
+        if n > 0 {
+            self.status = format!("Closed workspace {}", workspace.display());
+        }
+        n
+    }
+
+    pub fn close_active_workspace(&mut self) -> usize {
+        let Some(ws) = self.active_workspace.clone() else {
+            return 0;
+        };
+        self.close_workspace(&ws)
     }
 
     pub fn read_slice(
@@ -666,13 +759,16 @@ impl AppSession {
         selected_path: Option<PathBuf>,
         selected_variable: Option<String>,
     ) -> WorkspaceSnapshot {
+        let mut file_ids: Vec<(PathBuf, String)> = self
+            .datasets
+            .iter()
+            .map(|(id, d)| (d.dataset.source.clone(), id.to_string()))
+            .collect();
+        file_ids.sort_by(|a, b| a.0.cmp(&b.0));
         WorkspaceSnapshot {
-            version: 1,
-            files: self
-                .datasets
-                .values()
-                .map(|d| d.dataset.source.clone())
-                .collect(),
+            version: 2,
+            files: file_ids.iter().map(|(p, _)| p.clone()).collect(),
+            file_ids,
             selected_path,
             selected_variable,
             plots: self.plots.clone(),
@@ -693,69 +789,79 @@ impl AppSession {
         Ok(())
     }
 
-    /// Restore files and plot documents. Returns selected dataset id if resolved.
+    /// Merge workspace files/plots into the current session without closing
+    /// unrelated open files. Returns selected dataset id if resolved.
     pub fn restore_workspace(
         &mut self,
         snap: WorkspaceSnapshot,
+        workspace_path: Option<&Path>,
     ) -> Result<(Option<DatasetId>, Option<String>)> {
-        self.datasets.clear();
-        self.plots.clear();
-        self.active_plot = None;
-        self.cache.clear();
-
         let mut path_to_id = HashMap::<PathBuf, DatasetId>::new();
-        for path in &snap.files {
-            match self.open_path_with_recent(path, false) {
-                Ok(id) => {
-                    path_to_id.insert(path.clone(), id);
-                }
-                Err(err) => {
-                    tracing::warn!(error = %err, path = %path.display(), "skip restore file");
-                }
-            }
+        let mut old_id_to_path = HashMap::<String, PathBuf>::new();
+        for (path, old_id) in &snap.file_ids {
+            old_id_to_path.insert(old_id.clone(), path.clone());
         }
 
-        // Remap plot dataset ids from old UUIDs to freshly opened ones by source path order.
-        let old_ids: Vec<String> = snap
-            .plots
-            .iter()
-            .map(|p| p.dataset_id.clone())
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let opened: Vec<DatasetId> = path_to_id.values().copied().collect();
-
-        for mut plot in snap.plots {
-            if let Some(pos) = old_ids.iter().position(|id| id == &plot.dataset_id) {
-                if let Some(new_id) = opened.get(pos) {
-                    plot.dataset_id = new_id.to_string();
+        for path in &snap.files {
+            let id = if let Some(existing) = self.find_open_by_path(path) {
+                existing
+            } else {
+                match self.open_path_with_recent(path, false) {
+                    Ok(id) => id,
+                    Err(err) => {
+                        tracing::warn!(error = %err, path = %path.display(), "skip restore file");
+                        continue;
+                    }
                 }
-            } else if let Some(first) = opened.first() {
-                plot.dataset_id = first.to_string();
+            };
+            if let Some(ws) = workspace_path {
+                if let Some(od) = self.datasets.get_mut(&id) {
+                    od.from_workspace = Some(ws.to_path_buf());
+                }
             }
-            self.plots.push(plot);
+            path_to_id.insert(path.clone(), id);
+        }
+
+        let plot_start = self.plots.len();
+        for mut plot in snap.plots {
+            let mapped = old_id_to_path
+                .get(&plot.dataset_id)
+                .and_then(|p| path_to_id.get(p).copied())
+                .or_else(|| {
+                    // Legacy snapshots without file_ids: fall back to first file.
+                    path_to_id.values().next().copied()
+                });
+            if let Some(new_id) = mapped {
+                plot.dataset_id = new_id.to_string();
+                self.plots.push(plot);
+            }
         }
         if let Some(i) = snap.active_plot {
-            if i < self.plots.len() {
-                self.active_plot = Some(i);
+            let abs = plot_start + i;
+            if abs < self.plots.len() {
+                self.active_plot = Some(abs);
             }
-        } else if !self.plots.is_empty() {
+        } else if self.active_plot.is_none() && !self.plots.is_empty() {
             self.active_plot = Some(0);
+        }
+
+        if let Some(ws) = workspace_path {
+            self.active_workspace = Some(ws.to_path_buf());
         }
 
         let selected = snap
             .selected_path
             .as_ref()
             .and_then(|p| path_to_id.get(p).copied())
-            .or_else(|| opened.first().copied());
-        self.status = format!("Restored workspace ({} file(s))", path_to_id.len());
+            .or_else(|| path_to_id.values().next().copied());
+        self.status = format!("Opened workspace ({} file(s))", path_to_id.len());
         Ok((selected, snap.selected_variable))
     }
 
     pub fn load_workspace_file(&mut self, path: &Path) -> Result<(Option<DatasetId>, Option<String>)> {
         let text = std::fs::read_to_string(path)?;
         let snap: WorkspaceSnapshot = serde_json::from_str(&text)?;
-        let result = self.restore_workspace(snap)?;
+        let result = self.restore_workspace(snap, Some(path))?;
         self.touch_recent(path.to_path_buf(), RecentKind::Workspace, "workspace");
         Ok(result)
     }
