@@ -2117,7 +2117,12 @@ fn home_pane(
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    // Workbench welcome: brand + one purpose line + primary open action.
+    // Keep meta as a quiet footer — not an About card.
+    let formats = t("status.formats", locale);
     div()
+        .id("home-pane")
+        .relative()
         .flex()
         .flex_col()
         .flex_1()
@@ -2125,85 +2130,159 @@ fn home_pane(
         .overflow_hidden()
         .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
+            // Soft instrument wash behind the welcome block.
             div()
+                .absolute()
+                .inset_0()
+                .bg(ConsoleColors::to_rgb(colors.hero_a))
+                .opacity(0.55),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(420.))
+                .h(px(280.))
+                .bg(colors.accent_rgb())
+                .opacity(0.06),
+        )
+        .child(
+            div()
+                .relative()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .p_8()
-                .gap_5()
-                .child(
-                    Label::new(APP_NAME)
-                        .text_3xl()
-                        .font_semibold()
-                        .text_color(ConsoleColors::to_rgb(colors.ink)),
-                )
-                .child(
-                    Label::new(t("browse.sub", locale))
-                        .text_base()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(
-                    Label::new(t("home.toolbar_hint", locale))
-                        .text_sm()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
+                .justify_center()
+                .px_10()
+                .py_8()
+                .gap_8()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_1()
-                        .p_4()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(ConsoleColors::to_rgb(colors.panel))
+                        .gap_3()
+                        .max_w(px(560.))
                         .child(
-                            Label::new(t("settings.about", locale))
+                            Label::new(t("home.kicker", locale))
                                 .text_xs()
                                 .font_semibold()
                                 .text_color(colors.accent_rgb()),
                         )
                         .child(
-                            Label::new(format!(
-                                "{}: {} {}",
-                                t("settings.version", locale),
-                                APP_NAME,
-                                APP_VERSION
-                            ))
-                            .text_sm()
-                            .font_family(SharedString::from("monospace")),
+                            Label::new(APP_NAME)
+                                .text_3xl()
+                                .font_semibold()
+                                .text_color(ConsoleColors::to_rgb(colors.ink)),
                         )
                         .child(
-                            Label::new(format!(
-                                "{}: {}",
-                                t("settings.license", locale),
-                                APP_LICENSE
-                            ))
-                            .text_sm()
-                            .font_family(SharedString::from("monospace")),
-                        )
-                        .child(
-                            Label::new(format!(
-                                "{}: {}",
-                                t("settings.formats", locale),
-                                t("status.formats", locale)
-                            ))
-                            .text_sm(),
-                        )
-                        .child(
-                            Label::new(format!(
-                                "{}: Rust · GPUI Kit · Plot Engine",
-                                t("settings.stack", locale)
-                            ))
-                            .text_sm()
-                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                            Label::new(t("home.lead", locale))
+                                .text_base()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
                         ),
                 )
                 .child(
-                    Label::new(t("drop.hint", locale))
-                        .text_sm()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            Button::new("home-open")
+                                .label(t("action.open", locale))
+                                .icon(IconName::FolderOpen)
+                                .primary()
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open_file(window, cx)),
+                                ),
+                        )
+                        .child(
+                            Label::new(t("drop.hint", locale))
+                                .text_sm()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_8()
+                        .pt_2()
+                        .children(
+                            [
+                                ("01", "home.step1.title", "home.step1.body"),
+                                ("02", "home.step2.title", "home.step2.body"),
+                                ("03", "home.step3.title", "home.step3.body"),
+                            ]
+                            .into_iter()
+                            .map(|(num, title_key, body_key)| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .min_w(px(140.))
+                                    .max_w(px(200.))
+                                    .child(
+                                        Label::new(num)
+                                            .text_xs()
+                                            .font_family(SharedString::from("monospace"))
+                                            .text_color(colors.accent_rgb()),
+                                    )
+                                    .child(
+                                        Label::new(t(title_key, locale))
+                                            .text_sm()
+                                            .font_semibold()
+                                            .text_color(ConsoleColors::to_rgb(colors.ink)),
+                                    )
+                                    .child(
+                                        Label::new(t(body_key, locale))
+                                            .text_xs()
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    )
+                            }),
+                        ),
+                )
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .pt_4()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            Label::new(format!("v{APP_VERSION}"))
+                                .text_xs()
+                                .font_family(SharedString::from("monospace"))
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .child(
+                            Label::new("·")
+                                .text_xs()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .child(
+                            Label::new(formats)
+                                .text_xs()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .child(
+                            Label::new("·")
+                                .text_xs()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .child(
+                            Label::new(APP_LICENSE)
+                                .text_xs()
+                                .font_family(SharedString::from("monospace"))
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        ),
                 ),
         )
 }

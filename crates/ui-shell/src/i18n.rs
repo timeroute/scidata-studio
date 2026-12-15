@@ -78,7 +78,7 @@ pub fn t(key: &str, locale: Locale) -> String {
 
 fn en(key: &str) -> &str {
     match key {
-        "app.tagline" => "NetCDF / HDF5 / GRIB data inspection and visualization",
+        "app.tagline" => "Scientific data inspection and visualization",
         "action.open" => "Open files",
         "action.heatmap" => "Heatmap",
         "action.line" => "Line",
@@ -120,6 +120,14 @@ fn en(key: &str) -> &str {
         "connections.filter" => "Filter connections…",
         "connections.file" => "File",
         "home.toolbar_hint" => "Open files from the toolbar or drag them into the window. Double-click a connection to open its Data tab.",
+        "home.kicker" => "Scientific workbench",
+        "home.lead" => "Open NetCDF, HDF5, or GRIB files. Inspect fields first, then plot only when you need a figure.",
+        "home.step1.title" => "Open",
+        "home.step1.body" => "Load files from the toolbar or by drag-and-drop.",
+        "home.step2.title" => "Inspect",
+        "home.step2.body" => "Review variables, dimensions, and attributes in the Data tab.",
+        "home.step3.title" => "Plot",
+        "home.step3.body" => "Create a plot from a variable card; tune type and slice in-tab.",
         "meta.fields" => "fields",
         "panel.variables" => "Variables",
         "panel.groups" => "Groups",
@@ -183,7 +191,7 @@ fn en(key: &str) -> &str {
 
 fn zh(key: &str) -> &str {
     match key {
-        "app.tagline" => "科学数据检查与绘图",
+        "app.tagline" => "科学数据检查与可视化",
         "action.open" => "打开文件",
         "action.heatmap" => "热力图",
         "action.line" => "曲线",
@@ -225,6 +233,14 @@ fn zh(key: &str) -> &str {
         "connections.filter" => "筛选连接…",
         "connections.file" => "文件",
         "home.toolbar_hint" => "通过工具栏打开文件，或将文件拖入窗口。双击连接可打开数据标签。",
+        "home.kicker" => "科学数据工作台",
+        "home.lead" => "打开 NetCDF、HDF5 或 GRIB 文件。先检查字段，需要时再绘图。",
+        "home.step1.title" => "打开",
+        "home.step1.body" => "用工具栏打开，或将文件拖入窗口。",
+        "home.step2.title" => "检查",
+        "home.step2.body" => "在数据标签中查看变量、维度与属性。",
+        "home.step3.title" => "绘图",
+        "home.step3.body" => "在变量卡片上创建图，类型与切片在标签内调整。",
         "meta.fields" => "字段",
         "panel.variables" => "变量",
         "panel.groups" => "分组",
