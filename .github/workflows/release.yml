@@ -148,12 +148,9 @@ jobs:
           echo "HDF5_DIR=$PREFIX" >> "$GITHUB_ENV"
           echo "NETCDF_DIR=$PREFIX" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$PREFIX/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           echo "$PREFIX/bin" >> "$GITHUB_PATH"
-          # Best-effort dylibbundler; do not block the release on brew.
-          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
-          brew list --versions dylibbundler >/dev/null 2>&1 \
-            || brew install dylibbundler \
-            || echo "dylibbundler unavailable; DMG will ship without bundled Homebrew dylibs"
+          # Avoid brew entirely on Intel runners (it often hangs for 30–60+ minutes).
 
       - name: Install Inno Setup
         if: runner.os == 'Windows'

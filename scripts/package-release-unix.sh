@@ -92,15 +92,58 @@ install -m 0644 resources/icons/scidata-studio.icns "${RESOURCES_DIR}/AppIcon.ic
 sed -e "s|__VERSION__|${VERSION}|g" packaging/macos/Info.plist.tpl \
   > "${APP}/Contents/Info.plist"
 
-# Bundle Homebrew NetCDF/HDF5 dylibs next to the executable.
-if command -v dylibbundler >/dev/null 2>&1; then
-  dylibbundler -od -b \
-    -x "${MACOS_DIR}/scidata-studio" \
-    -d "$FRAMEWORKS_DIR" \
-    -p "@executable_path/../Frameworks/"
-else
-  echo "dylibbundler not found; shipping app without bundled dylibs" >&2
-fi
+# Bundle non-system dylibs into Frameworks/ and rewrite install names.
+# Avoid depending on Homebrew's dylibbundler (often unavailable / stuck on Intel CI).
+bundle_macos_dylibs() {
+  local bin="$1"
+  local fw="$2"
+  local -a queue=("$bin")
+  local -A seen=()
+  local dep base dest
+
+  while ((${#queue[@]})); do
+    local cur="${queue[0]}"
+    queue=("${queue[@]:1}")
+    while IFS= read -r dep; do
+      [[ -z "$dep" || "$dep" != /* ]] && continue
+      case "$dep" in
+        /System/*|/usr/lib/*) continue ;;
+      esac
+      [[ -n "${seen[$dep]:-}" ]] && continue
+      seen[$dep]=1
+      [[ -f "$dep" ]] || continue
+      base="$(basename "$dep")"
+      dest="${fw}/${base}"
+      if [[ ! -f "$dest" ]]; then
+        cp -L "$dep" "$dest"
+        chmod u+w "$dest" || true
+      fi
+      install_name_tool -change "$dep" "@executable_path/../Frameworks/${base}" "$cur" 2>/dev/null || true
+      queue+=("$dest")
+    done < <(otool -L "$cur" | awk 'NR>1 {print $1}')
+  done
+
+  # Ensure each bundled dylib reports its own id under @executable_path.
+  shopt -s nullglob
+  for dest in "$fw"/*.dylib "$fw"/*.so; do
+    [[ -e "$dest" ]] || continue
+    base="$(basename "$dest")"
+    install_name_tool -id "@executable_path/../Frameworks/${base}" "$dest" 2>/dev/null || true
+    while IFS= read -r dep; do
+      [[ -z "$dep" || "$dep" != /* ]] && continue
+      case "$dep" in
+        /System/*|/usr/lib/*) continue ;;
+      esac
+      base="$(basename "$dep")"
+      if [[ -f "${fw}/${base}" ]]; then
+        install_name_tool -change "$dep" "@executable_path/../Frameworks/${base}" "$dest" 2>/dev/null || true
+      fi
+    done < <(otool -L "$dest" | awk 'NR>1 {print $1}')
+  done
+  shopt -u nullglob
+}
+
+bundle_macos_dylibs "${MACOS_DIR}/scidata-studio" "$FRAMEWORKS_DIR"
 
 # Stage a drag-to-Applications DMG root.
 DMGROOT="dist/dmgroot-${ASSET}"
