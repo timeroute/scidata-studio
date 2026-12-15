@@ -28,7 +28,7 @@ use ui_shell::{
 };
 use uuid::Uuid;
 
-use crate::file_pick::{self, PickOutcome};
+use crate::file_pick::{self, PickOutcomeMulti};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum MainTab {
@@ -719,28 +719,6 @@ impl StudioApp {
         }
     }
 
-    fn open_many_files(&mut self, cx: &mut Context<Self>) {
-        let paths = file_pick::pick_open_files(&t("action.open_many", self.locale));
-        if paths.is_empty() {
-            return;
-        }
-        let mut last = None;
-        for path in paths {
-            if let Ok(id) = self.session.open_path(&path) {
-                last = Some(id);
-            }
-        }
-        if let Some(id) = last {
-            self.selected_dataset = Some(id);
-            self.selected_variable = self
-                .session
-                .dataset(id)
-                .and_then(|d| d.variables().first().map(|v| v.name.clone()));
-            self.main_tab = MainTab::Data;
-        }
-        cx.notify();
-    }
-
     fn plot_contour(&mut self, cx: &mut Context<Self>) {
         self.plot_selected(PlotKind::Contour, cx);
     }
@@ -795,16 +773,43 @@ impl StudioApp {
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // One "Open file" action: dialog allows multi-select (no separate Open many).
         let title = t("action.open", self.locale);
-        match file_pick::pick_open_file(&title) {
-            PickOutcome::Path(path) => self.open_path(&path, cx),
-            PickOutcome::Cancelled => {}
-            PickOutcome::Unavailable(reason) => {
+        match file_pick::pick_open_files(&title) {
+            PickOutcomeMulti::Paths(paths) => self.open_paths(&paths, cx),
+            PickOutcomeMulti::Cancelled => {}
+            PickOutcomeMulti::Unavailable(reason) => {
                 tracing::warn!(%reason, "file dialog unavailable");
                 self.error = t("error.dialog_unavailable", self.locale).into();
                 self.show_path_dialog(window, cx);
             }
         }
+    }
+
+    fn open_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let mut last = None;
+        let mut errors = Vec::new();
+        for path in paths {
+            match self.session.open_path(path) {
+                Ok(id) => last = Some(id),
+                Err(err) => errors.push(format!("{}: {err:#}", path.display())),
+            }
+        }
+        if let Some(id) = last {
+            self.selected_dataset = Some(id);
+            self.selected_variable = self
+                .session
+                .dataset(id)
+                .and_then(|d| d.variables().first().map(|v| v.name.clone()));
+            self.main_tab = MainTab::Data;
+            self.plot_image = None;
+            self.probe_text = t("plot.probe_hint", self.locale).into();
+            self.error = "".into();
+        }
+        if !errors.is_empty() {
+            self.error = errors.join("\n").into();
+        }
+        cx.notify();
     }
 
     fn show_path_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -856,12 +861,18 @@ impl StudioApp {
     }
 
     fn open_dropped_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        let Some(path) = paths.paths().iter().find(|p| p.is_file()) else {
+        let files: Vec<PathBuf> = paths
+            .paths()
+            .iter()
+            .filter(|p| p.is_file())
+            .cloned()
+            .collect();
+        if files.is_empty() {
             self.error = t("error.drop_unsupported", self.locale).into();
             cx.notify();
             return;
-        };
-        self.open_path(path, cx);
+        }
+        self.open_paths(&files, cx);
     }
 
     fn plot_selected(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
@@ -1235,7 +1246,7 @@ fn chrome_bar(
         )
         .child(div().flex_1())
         .when(!empty, |el| {
-            el.child(
+            el            .child(
                 Button::new("open")
                     .label(t("action.open", locale))
                     .icon(IconName::FolderOpen)
@@ -1247,12 +1258,6 @@ fn chrome_bar(
                     .label(t("action.open_workspace", locale))
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
-            )
-            .child(
-                Button::new("open-many")
-                    .label(t("action.open_many", locale))
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.open_many_files(cx))),
             )
             .child(
                 Button::new("open-path")
@@ -1347,6 +1352,11 @@ fn hero_empty(
                 .child(
                     Label::new(t("browse.sub", locale))
                         .text_base()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Label::new(t("action.open.hint", locale))
+                        .text_sm()
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(

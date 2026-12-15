@@ -5,39 +5,11 @@
 //!   zenity — this crate does not spawn zenity
 //!
 //! When Linux looks to have neither a session bus nor zenity on `PATH`, open
-//! returns [`PickOutcome::Unavailable`] so the UI can offer Enter path / drop.
+//! returns [`PickOutcomeMulti::Unavailable`] so the UI can offer Enter path / drop.
 
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PickOutcome {
-    /// User selected a path.
-    Path(PathBuf),
-    /// User cancelled a working dialog.
-    Cancelled,
-    /// No usable dialog backend (show in-app path entry).
-    Unavailable(&'static str),
-}
-
 const SCI_EXTENSIONS: &[&str] = &["nc", "nc4", "h5", "hdf5", "grib", "grb", "grib2", "grb2"];
-
-pub fn pick_open_file(title: &str) -> PickOutcome {
-    #[cfg(target_os = "linux")]
-    if !linux_picker_likely_available() {
-        return PickOutcome::Unavailable(
-            "No file dialog backend (need xdg-desktop-portal or zenity)",
-        );
-    }
-
-    match rfd::FileDialog::new()
-        .set_title(title)
-        .add_filter("Scientific data", SCI_EXTENSIONS)
-        .pick_file()
-    {
-        Some(path) => PickOutcome::Path(path),
-        None => PickOutcome::Cancelled,
-    }
-}
 
 pub fn pick_save_file(title: &str, file_name: &str) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
@@ -63,16 +35,29 @@ pub fn pick_workspace_file(title: &str) -> Option<PathBuf> {
         .pick_file()
 }
 
-pub fn pick_open_files(title: &str) -> Vec<PathBuf> {
+/// Multi-select scientific files (also used for the primary Open file action).
+pub fn pick_open_files(title: &str) -> PickOutcomeMulti {
     #[cfg(target_os = "linux")]
     if !linux_picker_likely_available() {
-        return Vec::new();
+        return PickOutcomeMulti::Unavailable(
+            "No file dialog backend (need xdg-desktop-portal or zenity)",
+        );
     }
-    rfd::FileDialog::new()
+    match rfd::FileDialog::new()
         .set_title(title)
         .add_filter("Scientific data", SCI_EXTENSIONS)
         .pick_files()
-        .unwrap_or_default()
+    {
+        Some(paths) if !paths.is_empty() => PickOutcomeMulti::Paths(paths),
+        Some(_) | None => PickOutcomeMulti::Cancelled,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickOutcomeMulti {
+    Paths(Vec<PathBuf>),
+    Cancelled,
+    Unavailable(&'static str),
 }
 
 #[cfg(target_os = "linux")]
