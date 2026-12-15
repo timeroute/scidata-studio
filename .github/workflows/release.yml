@@ -121,14 +121,39 @@ jobs:
           echo "CPATH=$HDF5_DIR/include:${CPATH:-}" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=$HDF5_DIR/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
-      - name: Install macOS system deps
+      # Homebrew on macos-15-intel regularly stalls for 20–60+ minutes. Prefer
+      # conda-forge bottles for NetCDF/HDF5; keep a tiny brew install only for
+      # dylibbundler (optional — packaging falls back without it).
+      - name: Install macOS scientific deps (conda-forge)
         if: runner.os == 'macOS'
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: scidata-release
+          cache-environment: true
+          create-args: >-
+            -c conda-forge
+            hdf5
+            libnetcdf
+            pkg-config
+            compilers
+
+      - name: Export macOS library paths
+        if: runner.os == 'macOS'
+        shell: bash -el {0}
         run: |
-          # Skip `brew update` — it is very slow on Intel runners and often unnecessary.
-          brew install netcdf hdf5 pkg-config dylibbundler
-          echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
-          echo "NETCDF_DIR=$(brew --prefix netcdf)" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$(brew --prefix netcdf)/lib/pkgconfig:$(brew --prefix hdf5)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          PREFIX="${MAMBA_ROOT_PREFIX:-$HOME/micromamba}/envs/scidata-release"
+          if [[ ! -d "$PREFIX" ]]; then
+            PREFIX="$(micromamba info --base)/envs/scidata-release"
+          fi
+          echo "HDF5_DIR=$PREFIX" >> "$GITHUB_ENV"
+          echo "NETCDF_DIR=$PREFIX" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "$PREFIX/bin" >> "$GITHUB_PATH"
+          # Best-effort dylibbundler; do not block the release on brew.
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          brew list --versions dylibbundler >/dev/null 2>&1 \
+            || brew install dylibbundler \
+            || echo "dylibbundler unavailable; DMG will ship without bundled Homebrew dylibs"
 
       - name: Install Inno Setup
         if: runner.os == 'Windows'
