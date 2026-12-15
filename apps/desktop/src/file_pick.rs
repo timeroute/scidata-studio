@@ -24,17 +24,6 @@ pub fn pick_save_file(title: &str, file_name: &str) -> Option<PathBuf> {
         .save_file()
 }
 
-pub fn pick_workspace_file(title: &str) -> Option<PathBuf> {
-    #[cfg(target_os = "linux")]
-    if !linux_picker_likely_available() {
-        return None;
-    }
-    rfd::FileDialog::new()
-        .set_title(title)
-        .add_filter("Workspace", &["json"])
-        .pick_file()
-}
-
 /// Multi-select scientific files (also used for the primary Open file action).
 pub fn pick_open_files(title: &str) -> PickOutcomeMulti {
     #[cfg(target_os = "linux")]

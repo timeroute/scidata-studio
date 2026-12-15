@@ -15,7 +15,7 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 - Editable slices: All / Index / Range with stride
 - Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines), vector speed √(u²+v²)
 - Real coordinate axes + units; mouse probe; scroll zoom / drag pan; time play
-- Stats (min/max/mean/NaN); multi-plot compare tabs; workspace JSON save/restore
+- Stats (min/max/mean/NaN); multi-plot compare tabs; recent files list
 - CSV (with coordinates) and PNG export
 
 ## Dependencies

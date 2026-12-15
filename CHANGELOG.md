@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Close individual files (catalog ×), Close all, and Close workspace without disturbing unrelated open files; opening a workspace merges into the session
+- Close individual files (catalog ×) or Close all without disturbing unrelated open files
 
 ### Fixed
 
@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Empty start is workspace-first: center CTAs are Open file / Open workspace, with a persisted recent list
-- Merged “Open many” into Open files (multi-select); keep Open workspace as the session restore action
+- Removed the workspace save/restore concept; open files and recent list only
+- Empty start is toolbar + sidebar + content, with a persisted recent files list
+- Merged “Open many” into Open files (multi-select)
 - IDE-style layout from launch: toolbar + sidebar + content; empty content shows version/about and recent. Double-click opens a data tab; plot and compare each open their own tabs
 - Plot actions (Heatmap / Line / Contour / …) stay off the global chrome bar
 - Removed auto-load Demo and the Load Demo toolbar action from the desktop UI

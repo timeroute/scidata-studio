@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_core::{AppSession, RecentEntry, RecentKind};
+use app_core::{AppSession, RecentEntry};
 use data_core::{DataArray, DatasetId, DimSel, VariableMetadata};
 use data_processing::ArrayStats;
 use gpui_kit::component::{
@@ -607,90 +607,18 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
-    fn save_workspace(&mut self, cx: &mut Context<Self>) {
-        let locale = self.locale;
-        let Some(path) =
-            file_pick::pick_save_file(&t("action.save_workspace", locale), "workspace.json")
-        else {
-            return;
-        };
-        let selected_path = self
-            .selected_dataset
-            .and_then(|id| self.session.dataset(id).map(|d| d.source.clone()));
-        match self.session.save_workspace(
-            &path,
-            selected_path,
-            self.selected_variable.clone(),
-        ) {
-            Ok(()) => self.session.set_status(format!(
-                "{} {}",
-                t("status.workspace_saved", locale),
-                path.display()
-            )),
-            Err(err) => self.error = format!("{err:#}").into(),
-        }
-        cx.notify();
-    }
-
-    fn open_workspace(&mut self, cx: &mut Context<Self>) {
-        let locale = self.locale;
-        let Some(path) = file_pick::pick_workspace_file(&t("action.open_workspace", locale)) else {
-            return;
-        };
-        self.open_workspace_path(&path, cx);
-    }
-
-    fn open_workspace_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        match self.session.load_workspace_file(path) {
-            Ok((ds, var)) => {
-                self.selected_dataset = ds;
-                self.selected_variable = var;
-                self.interaction = InteractionState::default();
-                self.prune_tabs();
-                // Open a file tab for the selected dataset; plot tabs for restored plots.
-                if let Some(id) = ds {
-                    self.open_file_tab(id, false, cx);
-                }
-                let plot_ids: Vec<String> =
-                    self.session.plots().iter().map(|p| p.id.clone()).collect();
-                for pid in plot_ids {
-                    self.open_plot_tab(&pid, false, cx);
-                }
-                if self.session.active_plot().is_some() {
-                    if let Some(p) = self.session.active_plot() {
-                        let id = p.id.clone();
-                        self.open_plot_tab(&id, true, cx);
-                    } else {
-                        self.rebuild_plot(cx);
-                    }
-                } else {
-                    cx.notify();
-                }
-            }
-            Err(err) => {
-                self.error = format!("{err:#}").into();
-                cx.notify();
-            }
-        }
-    }
-
     fn open_recent(&mut self, entry: RecentEntry, window: &mut Window, cx: &mut Context<Self>) {
-        match entry.kind {
-            RecentKind::Workspace => self.open_workspace_path(&entry.path, cx),
-            RecentKind::File => {
-                if entry.path.exists() {
-                    self.open_path(&entry.path, cx);
-                } else {
-                    self.error = format!(
-                        "{}: {}",
-                        t("error.recent_missing", self.locale),
-                        entry.path.display()
-                    )
-                    .into();
-                    let _ = window;
-                    cx.notify();
-                }
-            }
+        if entry.path.exists() {
+            self.open_path(&entry.path, cx);
+        } else {
+            self.error = format!(
+                "{}: {}",
+                t("error.recent_missing", self.locale),
+                entry.path.display()
+            )
+            .into();
+            let _ = window;
+            cx.notify();
         }
     }
 
@@ -906,15 +834,6 @@ impl StudioApp {
     fn close_all(&mut self, cx: &mut Context<Self>) {
         self.session.close_all_datasets();
         self.after_close(cx);
-    }
-
-    fn close_active_workspace(&mut self, cx: &mut Context<Self>) {
-        if self.session.close_active_workspace() > 0 {
-            self.after_close(cx);
-        } else {
-            self.error = t("error.no_workspace", self.locale).into();
-            cx.notify();
-        }
     }
 
     fn plot_contour(&mut self, cx: &mut Context<Self>) {
@@ -1258,11 +1177,6 @@ impl Render for StudioApp {
         let path_input = self.path_input.clone();
         let empty = self.session.datasets().is_empty();
         let recent: Vec<RecentEntry> = self.session.recent().to_vec();
-        let has_workspace = self.session.active_workspace().is_some();
-        let workspace_label = self
-            .session
-            .active_workspace()
-            .and_then(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()));
         let tabs: Vec<(ContentTab, String)> = self
             .tabs
             .iter()
@@ -1386,7 +1300,7 @@ impl Render for StudioApp {
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_2().border_color(drop_accent).bg(drop_soft)
             })
-            .child(chrome_bar(locale, empty, has_workspace, &colors, cx))
+            .child(chrome_bar(locale, empty, &colors, cx))
             .child(workbench(
                 locale,
                 &colors,
@@ -1409,8 +1323,6 @@ impl Render for StudioApp {
                 error.clone(),
                 active_plot.as_ref(),
                 &dims,
-                has_workspace,
-                workspace_label.as_deref(),
                 &recent,
                 empty,
                 cx,
@@ -1434,7 +1346,6 @@ impl Render for StudioApp {
 fn chrome_bar(
     locale: Locale,
     empty: bool,
-    has_workspace: bool,
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
@@ -1457,15 +1368,9 @@ fn chrome_bar(
                 .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
         )
         .child(
-            Button::new("open-workspace")
-                .label(t("action.open_workspace", locale))
-                .icon(IconName::FolderOpen)
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
-        )
-        .child(
             Button::new("open-path")
                 .label(t("action.path", locale))
+                .icon(IconName::FolderOpen)
                 .ghost()
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.show_path_dialog(window, cx);
@@ -1473,26 +1378,11 @@ fn chrome_bar(
         )
         .when(!empty, |el| {
             el.child(
-                Button::new("save-workspace")
-                    .label(t("action.save_workspace", locale))
-                    .icon(IconName::HardDrive)
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.save_workspace(cx))),
-            )
-            .child(
                 Button::new("close-all")
                     .label(t("action.close_all", locale))
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.close_all(cx))),
             )
-            .when(has_workspace, |el| {
-                el.child(
-                    Button::new("close-workspace")
-                        .label(t("action.close_workspace", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.close_active_workspace(cx))),
-                )
-            })
         })
         .child(div().flex_1())
         .child(
@@ -1534,8 +1424,6 @@ fn workbench(
     error: SharedString,
     active_plot: Option<&plot_core::PlotDocument>,
     dims: &[(String, DimSel)],
-    has_workspace: bool,
-    workspace_label: Option<&str>,
     recent: &[RecentEntry],
     empty_session: bool,
     cx: &mut Context<StudioApp>,
@@ -1569,8 +1457,6 @@ fn workbench(
             connection_filter,
             selected_ds,
             selected_var,
-            has_workspace,
-            workspace_label,
             empty_session,
             cx,
         ))
@@ -1668,8 +1554,6 @@ fn catalog_rail(
     connection_filter: Entity<InputState>,
     selected_ds: Option<DatasetId>,
     selected_var: Option<&str>,
-    has_workspace: bool,
-    workspace_label: Option<&str>,
     empty_session: bool,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
@@ -1717,17 +1601,6 @@ fn catalog_rail(
                                 }
                             })),
                     )
-                })
-                .when(has_workspace, |el| {
-                    el.child(
-                        Button::new("rail-close-ws")
-                            .icon(IconName::Close)
-                            .ghost()
-                            .tooltip(t("action.close_workspace", locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_active_workspace(cx)
-                            })),
-                    )
                 }),
         )
         .child(
@@ -1738,19 +1611,6 @@ fn catalog_rail(
                 .border_color(cx.theme().border)
                 .child(Input::new(&connection_filter).w_full()),
         )
-        .when(has_workspace, |el| {
-            el.child(
-                Label::new(format!(
-                    "{} · {}",
-                    t("recent.workspace", locale),
-                    workspace_label.unwrap_or("…")
-                ))
-                .text_xs()
-                .px_3()
-                .py_1()
-                .text_color(ConsoleColors::to_rgb(colors.muted)),
-            )
-        })
         .when(empty_session, |el| {
             el.child(
                 Label::new(t("connections.empty", locale))
@@ -2115,17 +1975,10 @@ fn home_pane(
                                     .and_then(|s| s.to_str())
                                     .map(|s| s.to_string())
                                     .unwrap_or_else(|| entry.path.display().to_string());
-                                let kind_label = match entry.kind {
-                                    RecentKind::File => {
-                                        if entry.label.is_empty() {
-                                            t("recent.file", locale).to_string()
-                                        } else {
-                                            entry.label.clone()
-                                        }
-                                    }
-                                    RecentKind::Workspace => {
-                                        t("recent.workspace", locale).to_string()
-                                    }
+                                let kind_label = if entry.label.is_empty() {
+                                    t("recent.file", locale).to_string()
+                                } else {
+                                    entry.label.clone()
                                 };
                                 let path_display = entry.path.display().to_string();
                                 div()
@@ -2576,17 +2429,6 @@ fn visualize_pane(
                                                     app.update(cx, |this, cx| this.export_png(cx));
                                                 }
                                             }),
-                                        )
-                                        .item(
-                                            PopupMenuItem::new(t("action.save_workspace", locale))
-                                                .on_click({
-                                                    let app = app.clone();
-                                                    move |_, _, cx| {
-                                                        app.update(cx, |this, cx| {
-                                                            this.save_workspace(cx)
-                                                        });
-                                                    }
-                                                }),
                                         )
                                     }
                                 }),

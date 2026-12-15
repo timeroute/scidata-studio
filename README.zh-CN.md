@@ -15,7 +15,7 @@
 - 可编辑切片：All / Index / Range（含步长）
 - 绘图：曲线、散点、热力图、等值线叠加（`contour` / d3-contour）、矢量风速 √(u²+v²)
 - 真实坐标轴与单位；鼠标探针；滚轮缩放 / 拖拽平移；时次播放
-- 统计（min/max/mean/NaN）；多图对比；工作区 JSON 保存/恢复
+- 统计（min/max/mean/NaN）；多图对比；最近文件列表
 - 带坐标的 CSV 与 PNG 导出
 
 ## 依赖
