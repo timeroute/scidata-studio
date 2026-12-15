@@ -1067,7 +1067,7 @@ impl Render for StudioApp {
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_2().border_color(drop_accent).bg(drop_soft)
             })
-            .child(chrome_bar(locale, empty, &colors, cx))
+            .child(chrome_bar(locale, &colors, cx))
             .child(if empty {
                 hero_empty(locale, &colors, cx).into_any_element()
             } else {
@@ -1115,11 +1115,9 @@ impl Render for StudioApp {
 
 fn chrome_bar(
     locale: Locale,
-    empty: bool,
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let app = cx.entity();
     div()
         .flex()
         .flex_row()
@@ -1146,86 +1144,6 @@ fn chrome_bar(
                 .child(Label::new(APP_NAME).font_semibold().text_sm()),
         )
         .child(div().flex_1())
-        .when(!empty, |el| {
-            el.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new("heatmap")
-                            .label(t("action.heatmap", locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.plot_selected(PlotKind::Heatmap, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("line")
-                            .label(t("action.line", locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.plot_selected(PlotKind::Line, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("scatter")
-                            .label(t("action.scatter", locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.plot_selected(PlotKind::Scatter, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("contour")
-                            .label(t("action.contour", locale))
-                            .on_click(cx.listener(|this, _, _, cx| this.plot_contour(cx))),
-                    )
-                    .child(
-                        Button::new("vector")
-                            .label(t("action.vector", locale))
-                            .on_click(cx.listener(|this, _, _, cx| this.plot_vector_speed(cx))),
-                    )
-                    .child(
-                        Button::new("compare")
-                            .label(t("action.compare", locale))
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
-                    )
-                    .child(
-                        Button::new("export")
-                            .label(t("action.export", locale))
-                            .icon(IconName::HardDrive)
-                            .dropdown_caret(true)
-                            .dropdown_menu({
-                                let app = app.clone();
-                                move |menu, _, _| {
-                                    menu.item(PopupMenuItem::new(t("export.csv", locale)).on_click({
-                                        let app = app.clone();
-                                        move |_, _, cx| {
-                                            app.update(cx, |this, cx| this.export_csv(cx));
-                                        }
-                                    }))
-                                    .item(
-                                        PopupMenuItem::new(t("export.image", locale)).on_click({
-                                            let app = app.clone();
-                                            move |_, _, cx| {
-                                                app.update(cx, |this, cx| this.export_png(cx));
-                                            }
-                                        }),
-                                    )
-                                    .item(
-                                        PopupMenuItem::new(t("action.save_workspace", locale))
-                                            .on_click({
-                                                let app = app.clone();
-                                                move |_, _, cx| {
-                                                    app.update(cx, |this, cx| {
-                                                        this.save_workspace(cx)
-                                                    });
-                                                }
-                                            }),
-                                    )
-                                }
-                            }),
-                    ),
-            )
-        })
         .child(
             Button::new("open")
                 .label(t("action.open", locale))
@@ -1868,6 +1786,7 @@ fn visualize_pane(
     time_index: usize,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let app = cx.entity();
     let has_error = !error.is_empty();
     let time_badge = format!("{} t={}", t("plot.time_label", locale), time_index);
     let play_label = if playing {
@@ -1884,48 +1803,140 @@ fn visualize_pane(
         .child(
             div()
                 .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .px_3()
-                .py_2()
+                .flex_col()
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .bg(ConsoleColors::to_rgb(colors.panel))
                 .child(
-                    Label::new(t("panel.plot", locale))
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .px_3()
+                        .pt_2()
+                        .pb_1()
+                        .child(
+                            Label::new(t("panel.plot", locale))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .child(
+                            Button::new("heatmap")
+                                .label(t("action.heatmap", locale))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.plot_selected(PlotKind::Heatmap, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("line")
+                                .label(t("action.line", locale))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.plot_selected(PlotKind::Line, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("scatter")
+                                .label(t("action.scatter", locale))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.plot_selected(PlotKind::Scatter, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("contour")
+                                .label(t("action.contour", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.plot_contour(cx))),
+                        )
+                        .child(
+                            Button::new("vector")
+                                .label(t("action.vector", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.plot_vector_speed(cx))),
+                        )
+                        .child(
+                            Button::new("compare")
+                                .label(t("action.compare", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
+                        )
+                        .child(
+                            Button::new("export")
+                                .label(t("action.export", locale))
+                                .icon(IconName::HardDrive)
+                                .dropdown_caret(true)
+                                .dropdown_menu({
+                                    let app = app.clone();
+                                    move |menu, _, _| {
+                                        menu.item(
+                                            PopupMenuItem::new(t("export.csv", locale)).on_click({
+                                                let app = app.clone();
+                                                move |_, _, cx| {
+                                                    app.update(cx, |this, cx| this.export_csv(cx));
+                                                }
+                                            }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(t("export.image", locale)).on_click({
+                                                let app = app.clone();
+                                                move |_, _, cx| {
+                                                    app.update(cx, |this, cx| this.export_png(cx));
+                                                }
+                                            }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(t("action.save_workspace", locale))
+                                                .on_click({
+                                                    let app = app.clone();
+                                                    move |_, _, cx| {
+                                                        app.update(cx, |this, cx| {
+                                                            this.save_workspace(cx)
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                    }
+                                }),
+                        ),
                 )
-                .child(div().flex_1())
                 .child(
-                    Button::new("view-reset")
-                        .label(t("action.reset_view", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
-                )
-                .child(
-                    Button::new("time-prev")
-                        .label(t("action.time_prev", locale))
-                        .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
-                )
-                .child(
-                    Label::new(time_badge)
-                        .text_xs()
-                        .font_family(SharedString::from("monospace"))
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(
-                    Button::new("time-next")
-                        .label(t("action.time_next", locale))
-                        .on_click(cx.listener(|this, _, _, cx| this.step_time(1, cx))),
-                )
-                .child(
-                    Button::new("time-play")
-                        .label(play_label)
-                        .when(playing, |b| b.primary())
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .px_3()
+                        .pt_1()
+                        .pb_2()
+                        .child(
+                            Button::new("view-reset")
+                                .label(t("action.reset_view", locale))
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            Button::new("time-prev")
+                                .label(t("action.time_prev", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
+                        )
+                        .child(
+                            Label::new(time_badge)
+                                .text_xs()
+                                .font_family(SharedString::from("monospace"))
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .child(
+                            Button::new("time-next")
+                                .label(t("action.time_next", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.step_time(1, cx))),
+                        )
+                        .child(
+                            Button::new("time-play")
+                                .label(play_label)
+                                .when(playing, |b| b.primary())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
+                        ),
                 ),
         )
         .when(compare_mode && !plot_titles.is_empty(), |el| {

@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Plot actions (Heatmap / Line / Contour / …) live on the Visualize tab only, not the global chrome bar
 - Removed auto-load Demo and the Load Demo toolbar action from the desktop UI
 
 ### Fixed
