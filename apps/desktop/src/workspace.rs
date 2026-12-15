@@ -2122,34 +2122,14 @@ fn home_pane(
     let formats = t("status.formats", locale);
     div()
         .id("home-pane")
-        .relative()
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .bg(ConsoleColors::to_rgb(colors.canvas))
-        .child(
-            // Soft instrument wash behind the welcome block.
-            div()
-                .absolute()
-                .inset_0()
-                .bg(ConsoleColors::to_rgb(colors.hero_a))
-                .opacity(0.55),
-        )
+        .bg(ConsoleColors::to_rgb(colors.hero_a))
         .child(
             div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(px(420.))
-                .h(px(280.))
-                .bg(colors.accent_rgb())
-                .opacity(0.06),
-        )
-        .child(
-            div()
-                .relative()
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -2157,7 +2137,7 @@ fn home_pane(
                 .justify_center()
                 .px_10()
                 .py_8()
-                .gap_8()
+                .gap_7()
                 .child(
                     div()
                         .flex()
@@ -2210,7 +2190,6 @@ fn home_pane(
                         .flex_row()
                         .flex_wrap()
                         .gap_8()
-                        .pt_2()
                         .children(
                             [
                                 ("01", "home.step1.title", "home.step1.body"),
@@ -2244,45 +2223,46 @@ fn home_pane(
                                     )
                             }),
                         ),
-                )
-                .child(div().flex_1())
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .px_10()
+                .py_3()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .bg(ConsoleColors::to_rgb(colors.panel).opacity(0.55))
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_3()
-                        .pt_4()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            Label::new(format!("v{APP_VERSION}"))
-                                .text_xs()
-                                .font_family(SharedString::from("monospace"))
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                        .child(
-                            Label::new("·")
-                                .text_xs()
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                        .child(
-                            Label::new(formats)
-                                .text_xs()
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                        .child(
-                            Label::new("·")
-                                .text_xs()
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                        .child(
-                            Label::new(APP_LICENSE)
-                                .text_xs()
-                                .font_family(SharedString::from("monospace"))
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        ),
+                    Label::new(format!("v{APP_VERSION}"))
+                        .text_xs()
+                        .font_family(SharedString::from("monospace"))
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Label::new("·")
+                        .text_xs()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Label::new(formats)
+                        .text_xs()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Label::new("·")
+                        .text_xs()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Label::new(APP_LICENSE)
+                        .text_xs()
+                        .font_family(SharedString::from("monospace"))
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
                 ),
         )
 }
