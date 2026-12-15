@@ -93,7 +93,7 @@ impl HeatmapPlot {
             }
         }
 
-        // Contour overlays (simple marching on a coarse grid).
+        // Contour overlays via the `contour` crate (d3-contour / smoothed isolines).
         if matches!(doc.kind, PlotKind::Contour) {
             draw_contours(fb, data, ny, nx, values, vmin, vmax, plot_x0, plot_y0, plot_w, plot_h, x_lo, x_hi, y_lo, y_hi);
         }
@@ -231,11 +231,36 @@ fn draw_contours(
     y_lo: f64,
     y_hi: f64,
 ) {
-    // Marching squares with continuous segments (8 interior levels).
-    let levels = 8usize;
+    if ny < 2 || nx < 2 || values.len() < ny * nx {
+        return;
+    }
+
     let span = (vmax - vmin).abs().max(f64::EPSILON);
-    let stroke = Rgba::new(250, 250, 250, 230);
-    let stroke_dim = Rgba::new(20, 20, 24, 160);
+    let n_levels = 8usize;
+    let thresholds: Vec<f64> = (1..n_levels)
+        .map(|i| vmin + span * i as f64 / n_levels as f64)
+        .collect();
+
+    // ContourBuilder expects finite samples; push missing cells below all thresholds.
+    let fill = vmin - span;
+    let samples: Vec<f64> = values
+        .iter()
+        .copied()
+        .map(|v| if v.is_finite() { v } else { fill })
+        .collect();
+
+    let (x_origin, x_step) = grid_axis(data, 1, nx, x_lo, x_hi);
+    let (y_origin, y_step) = grid_axis(data, 0, ny, y_lo, y_hi);
+
+    let builder = contour::ContourBuilder::new(nx, ny, true)
+        .x_origin(x_origin)
+        .y_origin(y_origin)
+        .x_step(x_step)
+        .y_step(y_step);
+
+    let Ok(lines) = builder.lines(&samples, &thresholds) else {
+        return;
+    };
 
     let to_px = |x: f64, y: f64| -> (i32, i32) {
         let u = ((x - x_lo) / (x_hi - x_lo).abs().max(f64::EPSILON)) as f32;
@@ -246,105 +271,43 @@ fn draw_contours(
         )
     };
 
-    let lerp_edge = |va: f64, vb: f64, level: f64, xa: f64, ya: f64, xb: f64, yb: f64| -> Option<(f64, f64)> {
-        if !va.is_finite() || !vb.is_finite() {
-            return None;
-        }
-        if (va - level) * (vb - level) > 0.0 {
-            return None;
-        }
-        let denom = (vb - va).abs().max(f64::EPSILON);
-        let t = ((level - va) / denom).clamp(0.0, 1.0);
-        Some((xa + (xb - xa) * t, ya + (yb - ya) * t))
-    };
+    let stroke = Rgba::new(248, 248, 250, 235);
+    let halo = Rgba::new(18, 20, 24, 140);
 
-    let stroke_seg = |fb: &mut Framebuffer, p0: (i32, i32), p1: (i32, i32)| {
-        // Slight halo so lines stay readable on both light and dark colormaps.
-        fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, stroke_dim);
-        fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, stroke_dim);
-        fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
-        fb.line(p0.0 - 1, p0.1, p1.0 - 1, p1.1, stroke);
-    };
-
-    for level_i in 1..levels {
-        let level = vmin + span * level_i as f64 / levels as f64;
-        for j in 0..ny.saturating_sub(1) {
-            for i in 0..nx.saturating_sub(1) {
-                let va = values[j * nx + i];
-                let vb = values[j * nx + i + 1];
-                let vc = values[(j + 1) * nx + i];
-                let vd = values[(j + 1) * nx + i + 1];
-                if ![va, vb, vc, vd].iter().all(|v| v.is_finite()) {
-                    continue;
-                }
-
-                let xa = coord_or_index(data, 1, i, x_lo, x_hi, nx);
-                let xb = coord_or_index(data, 1, i + 1, x_lo, x_hi, nx);
-                let ya = coord_or_index(data, 0, j, y_lo, y_hi, ny);
-                let yc = coord_or_index(data, 0, j + 1, y_lo, y_hi, ny);
-
-                // Cell corners: a(top-left) b(top-right) d(bottom-right) c(bottom-left)
-                // in image-row order (j increases downward in array).
-                let top = lerp_edge(va, vb, level, xa, ya, xb, ya);
-                let bottom = lerp_edge(vc, vd, level, xa, yc, xb, yc);
-                let left = lerp_edge(va, vc, level, xa, ya, xa, yc);
-                let right = lerp_edge(vb, vd, level, xb, ya, xb, yc);
-
-                let above = |v: f64| v >= level;
-                let mut code = 0u8;
-                if above(va) {
-                    code |= 1;
-                }
-                if above(vb) {
-                    code |= 2;
-                }
-                if above(vd) {
-                    code |= 4;
-                }
-                if above(vc) {
-                    code |= 8;
-                }
-
-                // Marching-squares edge pairs (ambiguous cases 5/10 pick one pairing).
-                let pairs: &[(usize, usize)] = match code {
-                    0 | 15 => &[],
-                    1 | 14 => &[(0, 3)],       // top-left: top + left
-                    2 | 13 => &[(0, 1)],       // top-right: top + right
-                    3 | 12 => &[(3, 1)],       // top edge band: left + right
-                    4 | 11 => &[(1, 2)],       // bottom-right: right + bottom
-                    6 | 9 => &[(0, 2)],        // right band / left band via top-bottom
-                    7 | 8 => &[(3, 2)],        // bottom-left: left + bottom
-                    5 => &[(0, 1), (3, 2)],    // saddle
-                    10 => &[(0, 3), (1, 2)],   // saddle
-                    _ => &[],
-                };
-
-                let pts = [top, right, bottom, left];
-                for &(ia, ib) in pairs {
-                    if let (Some(pa), Some(pb)) = (pts[ia], pts[ib]) {
-                        stroke_seg(fb, to_px(pa.0, pa.1), to_px(pb.0, pb.1));
-                    }
-                }
+    for line in &lines {
+        for ls in &line.geometry().0 {
+            let coords = &ls.0;
+            if coords.len() < 2 {
+                continue;
+            }
+            for w in coords.windows(2) {
+                let p0 = to_px(w[0].x, w[0].y);
+                let p1 = to_px(w[1].x, w[1].y);
+                // Soft halo for contrast on bright/dark colormaps.
+                fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, halo);
+                fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, halo);
+                fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
             }
         }
     }
 }
 
-fn coord_or_index(
+fn grid_axis(
     data: &DataArray,
     coord_idx: usize,
-    index: usize,
+    len: usize,
     lo: f64,
     hi: f64,
-    len: usize,
-) -> f64 {
+) -> (f64, f64) {
     if let Some(c) = data.coordinates.get(coord_idx) {
-        if let Some(v) = c.values.get(index) {
-            return *v;
+        if c.values.len() == len && len >= 2 {
+            let a = c.values[0];
+            let b = c.values[len - 1];
+            return (a, (b - a) / (len - 1) as f64);
         }
     }
     if len <= 1 {
-        return lo;
+        return (lo, 1.0);
     }
-    lo + (hi - lo) * index as f64 / (len - 1) as f64
+    (lo, (hi - lo) / (len - 1) as f64)
 }

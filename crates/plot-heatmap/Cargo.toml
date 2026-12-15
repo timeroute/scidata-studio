@@ -6,6 +6,7 @@ license.workspace = true
 description = "2D scientific heatmap renderer"
 
 [dependencies]
+contour = "0.13.1"
 data-core.workspace = true
 plot-core.workspace = true
 plot-interaction.workspace = true
