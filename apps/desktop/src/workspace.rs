@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -6,10 +7,10 @@ use app_core::{AppSession, RecentEntry, RecentKind};
 use data_core::{DataArray, DatasetId, DimSel, VariableMetadata};
 use data_processing::ArrayStats;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, IconName, Sizable as _, StyledExt as _, Theme, ThemeMode,
+    ActiveTheme, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -30,11 +31,15 @@ use uuid::Uuid;
 
 use crate::file_pick::{self, PickOutcomeMulti};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum MainTab {
-    #[default]
-    Data,
-    Plot,
+/// Editor tabs in the main content area (database-IDE style).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ContentTab {
+    /// Dataset browser / metadata for one open file (connection).
+    File { dataset_id: DatasetId },
+    /// One plot document rendered in its own tab.
+    Plot { plot_id: String },
+    /// Cross-file plot picker / compare surface.
+    Compare,
 }
 
 /// Instrument-console palette (teal / slate — not purple). Hex RGB values for `rgb()`.
@@ -46,8 +51,6 @@ struct ConsoleColors {
     panel: u32,
     canvas: u32,
     hero_a: u32,
-    hero_b: u32,
-    grid: u32,
 }
 
 impl ConsoleColors {
@@ -61,8 +64,6 @@ impl ConsoleColors {
                 panel: 0x0f172a,
                 canvas: 0x080c16,
                 hero_a: 0x08121c,
-                hero_b: 0x0c2a30,
-                grid: 0x115e59,
             }
         } else {
             Self {
@@ -73,8 +74,6 @@ impl ConsoleColors {
                 panel: 0xf8fafc,
                 canvas: 0xf1f5f9,
                 hero_a: 0xecfdf5,
-                hero_b: 0xe0f2fe,
-                grid: 0x99f6e4,
             }
         }
     }
@@ -92,23 +91,28 @@ pub struct StudioApp {
     session: AppSession,
     selected_dataset: Option<DatasetId>,
     selected_variable: Option<String>,
-    main_tab: MainTab,
+    /// Open editor tabs (file / plot / compare).
+    tabs: Vec<ContentTab>,
+    active_tab: Option<usize>,
+    /// Expanded connection nodes in the sidebar tree.
+    expanded_datasets: HashSet<DatasetId>,
     settings_open: bool,
     path_dialog_open: bool,
     path_input: Entity<InputState>,
+    connection_filter: Entity<InputState>,
     plot_image: Option<Arc<RenderImage>>,
     plot_size: (u32, u32),
     last_array: Option<DataArray>,
     interaction: InteractionState,
     axis_caption: SharedString,
     stats_text: SharedString,
-    compare_mode: bool,
     probe_text: SharedString,
     error: SharedString,
     language_pref: LanguagePreference,
     theme_pref: ThemePreference,
     locale: Locale,
     _appearance_sub: Option<Subscription>,
+    _filter_sub: Option<Subscription>,
     _play_task: Option<Task<()>>,
 }
 
@@ -124,28 +128,34 @@ impl StudioApp {
         let path_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("path.placeholder", locale))
         });
+        let connection_filter = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t("connections.filter", locale))
+        });
 
         let mut app = Self {
             session,
             selected_dataset: None,
             selected_variable: None,
-            main_tab: MainTab::Data,
+            tabs: Vec::new(),
+            active_tab: None,
+            expanded_datasets: HashSet::new(),
             settings_open: false,
             path_dialog_open: false,
             path_input,
+            connection_filter,
             plot_image: None,
             plot_size: (960, 640),
             last_array: None,
             interaction: InteractionState::default(),
             axis_caption: "".into(),
             stats_text: "".into(),
-            compare_mode: false,
             probe_text: t("plot.probe_hint", locale).into(),
             error: "".into(),
             language_pref,
             theme_pref,
             locale,
             _appearance_sub: None,
+            _filter_sub: None,
             _play_task: None,
         };
 
@@ -160,6 +170,14 @@ impl StudioApp {
             }
         });
         app._appearance_sub = Some(appearance_sub);
+
+        let filter_entity = app.connection_filter.clone();
+        app._filter_sub = Some(cx.subscribe(&filter_entity, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        }));
+
         cx.notify();
         app
     }
@@ -628,11 +646,24 @@ impl StudioApp {
                 self.selected_dataset = ds;
                 self.selected_variable = var;
                 self.interaction = InteractionState::default();
+                self.prune_tabs();
+                // Open a file tab for the selected dataset; plot tabs for restored plots.
+                if let Some(id) = ds {
+                    self.open_file_tab(id, false, cx);
+                }
+                let plot_ids: Vec<String> =
+                    self.session.plots().iter().map(|p| p.id.clone()).collect();
+                for pid in plot_ids {
+                    self.open_plot_tab(&pid, false, cx);
+                }
                 if self.session.active_plot().is_some() {
-                    self.main_tab = MainTab::Plot;
-                    self.rebuild_plot(cx);
+                    if let Some(p) = self.session.active_plot() {
+                        let id = p.id.clone();
+                        self.open_plot_tab(&id, true, cx);
+                    } else {
+                        self.rebuild_plot(cx);
+                    }
                 } else {
-                    self.main_tab = MainTab::Data;
                     cx.notify();
                 }
             }
@@ -664,17 +695,21 @@ impl StudioApp {
     }
 
     fn after_close(&mut self, cx: &mut Context<Self>) {
+        self.expanded_datasets
+            .retain(|id| self.session.dataset(*id).is_some());
+        self.prune_tabs();
         if self.session.datasets().is_empty() {
             self.selected_dataset = None;
             self.selected_variable = None;
             self.plot_image = None;
             self.last_array = None;
-            self.main_tab = MainTab::Data;
+            self.tabs.clear();
+            self.active_tab = None;
+            self.expanded_datasets.clear();
             self.interaction = InteractionState::default();
             self.probe_text = t("plot.probe_hint", self.locale).into();
             self.axis_caption = "".into();
             self.stats_text = "".into();
-            self.compare_mode = false;
             cx.notify();
             return;
         }
@@ -690,12 +725,175 @@ impl StudioApp {
                     .and_then(|d| d.variables().first().map(|v| v.name.clone()))
             });
         }
-        if self.session.active_plot().is_some() {
-            self.rebuild_plot(cx);
+        self.activate_tab_context(cx);
+    }
+
+    fn prune_tabs(&mut self) {
+        let plot_ids: std::collections::HashSet<String> =
+            self.session.plots().iter().map(|p| p.id.clone()).collect();
+        self.tabs.retain(|tab| match tab {
+            ContentTab::File { dataset_id } => self.session.dataset(*dataset_id).is_some(),
+            ContentTab::Plot { plot_id } => plot_ids.contains(plot_id),
+            ContentTab::Compare => true,
+        });
+        if let Some(i) = self.active_tab {
+            if i >= self.tabs.len() {
+                self.active_tab = self.tabs.len().checked_sub(1);
+            }
+        } else if !self.tabs.is_empty() {
+            self.active_tab = Some(0);
+        }
+    }
+
+    fn select_connection(&mut self, id: DatasetId, cx: &mut Context<Self>) {
+        self.selected_dataset = Some(id);
+        self.expanded_datasets.insert(id);
+        self.selected_variable = self
+            .session
+            .dataset(id)
+            .and_then(|d| d.variables().first().map(|v| v.name.clone()));
+        cx.notify();
+    }
+
+    fn toggle_connection_expand(&mut self, id: DatasetId, cx: &mut Context<Self>) {
+        if !self.expanded_datasets.remove(&id) {
+            self.expanded_datasets.insert(id);
+        }
+        cx.notify();
+    }
+
+    fn open_file_tab(&mut self, id: DatasetId, activate: bool, cx: &mut Context<Self>) {
+        self.select_connection(id, cx);
+        if let Some(ix) = self.tabs.iter().position(|t| {
+            matches!(t, ContentTab::File { dataset_id } if *dataset_id == id)
+        }) {
+            if activate {
+                self.active_tab = Some(ix);
+                self.activate_tab_context(cx);
+            }
+            return;
+        }
+        self.tabs.push(ContentTab::File { dataset_id: id });
+        if activate {
+            self.active_tab = Some(self.tabs.len() - 1);
+            self.activate_tab_context(cx);
         } else {
-            self.plot_image = None;
-            self.last_array = None;
             cx.notify();
+        }
+    }
+
+    fn open_plot_tab(&mut self, plot_id: &str, activate: bool, cx: &mut Context<Self>) {
+        if let Some(ix) = self
+            .tabs
+            .iter()
+            .position(|t| matches!(t, ContentTab::Plot { plot_id: pid } if pid == plot_id))
+        {
+            if activate {
+                self.active_tab = Some(ix);
+                self.activate_tab_context(cx);
+            }
+            return;
+        }
+        self.tabs.push(ContentTab::Plot {
+            plot_id: plot_id.to_string(),
+        });
+        if activate {
+            self.active_tab = Some(self.tabs.len() - 1);
+            self.activate_tab_context(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn open_compare_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(ix) = self.tabs.iter().position(|t| matches!(t, ContentTab::Compare)) {
+            self.active_tab = Some(ix);
+        } else {
+            self.tabs.push(ContentTab::Compare);
+            self.active_tab = Some(self.tabs.len() - 1);
+        }
+        self.activate_tab_context(cx);
+    }
+
+    fn close_tab_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.active_tab = None;
+            self.plot_image = None;
+            cx.notify();
+            return;
+        }
+        let next = index.min(self.tabs.len() - 1);
+        self.active_tab = Some(next);
+        self.activate_tab_context(cx);
+    }
+
+    fn activate_tab_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.tabs.len() {
+            self.active_tab = Some(index);
+            self.activate_tab_context(cx);
+        }
+    }
+
+    fn activate_tab_context(&mut self, cx: &mut Context<Self>) {
+        let Some(ix) = self.active_tab else {
+            cx.notify();
+            return;
+        };
+        let Some(tab) = self.tabs.get(ix).cloned() else {
+            cx.notify();
+            return;
+        };
+        match tab {
+            ContentTab::File { dataset_id } => {
+                self.select_connection(dataset_id, cx);
+                self.plot_image = None;
+                cx.notify();
+            }
+            ContentTab::Plot { plot_id } => {
+                if let Some(i) = self.session.plots().iter().position(|p| p.id == plot_id) {
+                    self.session.set_active_plot(i);
+                    if let Some(p) = self.session.active_plot() {
+                        if let Ok(u) = Uuid::parse_str(&p.dataset_id) {
+                            self.selected_dataset = Some(DatasetId(u));
+                            self.selected_variable = Some(p.variable.clone());
+                        }
+                    }
+                    self.interaction.view = None;
+                    self.rebuild_plot(cx);
+                } else {
+                    cx.notify();
+                }
+            }
+            ContentTab::Compare => {
+                if self.session.active_plot().is_some() {
+                    self.rebuild_plot(cx);
+                } else {
+                    self.plot_image = None;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn tab_title(&self, tab: &ContentTab) -> String {
+        match tab {
+            ContentTab::File { dataset_id } => self
+                .session
+                .dataset(*dataset_id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| t("tab.file", self.locale).to_string()),
+            ContentTab::Plot { plot_id } => self
+                .session
+                .plots()
+                .iter()
+                .find(|p| p.id == *plot_id)
+                .map(|p| format!("{} · {}", p.kind.as_str(), p.style.title))
+                .unwrap_or_else(|| t("tab.plot", self.locale).to_string()),
+            ContentTab::Compare => t("tab.compare", self.locale).to_string(),
         }
     }
 
@@ -755,21 +953,21 @@ impl StudioApp {
             return;
         };
         match self.session.create_vector_speed_plot(ds, &u, &v) {
-            Ok(_) => {
-                self.main_tab = MainTab::Plot;
+            Ok(idx) => {
+                let plot_id = self
+                    .session
+                    .plots()
+                    .get(idx)
+                    .map(|p| p.id.clone())
+                    .unwrap_or_default();
                 self.interaction.view = None;
-                self.rebuild_plot(cx);
+                self.open_plot_tab(&plot_id, true, cx);
             }
             Err(err) => {
                 self.error = format!("{err:#}").into();
                 cx.notify();
             }
         }
-    }
-
-    fn toggle_compare(&mut self, cx: &mut Context<Self>) {
-        self.compare_mode = !self.compare_mode;
-        cx.notify();
     }
 
     fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -796,15 +994,10 @@ impl StudioApp {
             }
         }
         if let Some(id) = last {
-            self.selected_dataset = Some(id);
-            self.selected_variable = self
-                .session
-                .dataset(id)
-                .and_then(|d| d.variables().first().map(|v| v.name.clone()));
-            self.main_tab = MainTab::Data;
-            self.plot_image = None;
+            self.select_connection(id, cx);
             self.probe_text = t("plot.probe_hint", self.locale).into();
             self.error = "".into();
+            // Connections appear in the sidebar; open an editor tab only on double-click.
         }
         if !errors.is_empty() {
             self.error = errors.join("\n").into();
@@ -839,13 +1032,7 @@ impl StudioApp {
     fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         match self.session.open_path(path) {
             Ok(id) => {
-                self.selected_dataset = Some(id);
-                self.selected_variable = self
-                    .session
-                    .dataset(id)
-                    .and_then(|d| d.variables().first().map(|v| v.name.clone()));
-                self.main_tab = MainTab::Data;
-                self.plot_image = None;
+                self.select_connection(id, cx);
                 self.path_dialog_open = false;
                 self.probe_text = t("plot.probe_hint", self.locale).into();
                 self.error = "".into();
@@ -888,10 +1075,15 @@ impl StudioApp {
             return;
         };
         match self.session.create_plot_for_variable(ds, &var, kind) {
-            Ok(_) => {
-                self.main_tab = MainTab::Plot;
+            Ok(idx) => {
+                let plot_id = self
+                    .session
+                    .plots()
+                    .get(idx)
+                    .map(|p| p.id.clone())
+                    .unwrap_or_default();
                 self.interaction.view = None;
-                self.rebuild_plot(cx);
+                self.open_plot_tab(&plot_id, true, cx);
             }
             Err(err) => {
                 self.error = format!("{err:#}").into();
@@ -1064,7 +1256,6 @@ impl Render for StudioApp {
         let settings_open = self.settings_open;
         let path_dialog_open = self.path_dialog_open;
         let path_input = self.path_input.clone();
-        let main_tab = self.main_tab;
         let empty = self.session.datasets().is_empty();
         let recent: Vec<RecentEntry> = self.session.recent().to_vec();
         let has_workspace = self.session.active_workspace().is_some();
@@ -1072,30 +1263,52 @@ impl Render for StudioApp {
             .session
             .active_workspace()
             .and_then(|p| p.file_name().and_then(|s| s.to_str()).map(|s| s.to_string()));
+        let tabs: Vec<(ContentTab, String)> = self
+            .tabs
+            .iter()
+            .map(|tab| (tab.clone(), self.tab_title(tab)))
+            .collect();
+        let active_tab = self.active_tab;
 
-        let datasets: Vec<(DatasetId, String, String)> = self
+        let selected_ds = self.selected_dataset;
+        let selected_var = self.selected_variable.clone();
+        let filter_q = self
+            .connection_filter
+            .read(cx)
+            .value()
+            .to_string()
+            .to_ascii_lowercase();
+        let connection_filter = self.connection_filter.clone();
+        type ConnVar = (String, String, String);
+        type ConnNode = (DatasetId, String, String, bool, Vec<ConnVar>);
+        let connections: Vec<ConnNode> = self
             .session
             .datasets()
             .into_iter()
-            .map(|d| (d.id, d.name.clone(), d.format.to_string()))
-            .collect();
-        let selected_ds = self.selected_dataset;
-        let variables: Vec<(String, String, String)> = selected_ds
-            .and_then(|id| self.session.dataset(id))
-            .map(|d| {
-                d.variables()
-                    .into_iter()
-                    .map(|v| {
-                        (
-                            v.name.clone(),
-                            v.display_name().to_string(),
-                            format!("{:?} {}", v.shape, v.units.clone().unwrap_or_default()),
-                        )
-                    })
-                    .collect()
+            .filter(|d| {
+                filter_q.is_empty()
+                    || d.name.to_ascii_lowercase().contains(&filter_q)
+                    || d.format.to_string().to_ascii_lowercase().contains(&filter_q)
             })
-            .unwrap_or_default();
-        let selected_var = self.selected_variable.clone();
+            .map(|d| {
+                let expanded = self.expanded_datasets.contains(&d.id);
+                let vars = if expanded {
+                    d.variables()
+                        .into_iter()
+                        .map(|v| {
+                            (
+                                v.name.clone(),
+                                v.display_name().to_string(),
+                                format!("{:?} {}", v.shape, v.units.clone().unwrap_or_default()),
+                            )
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                (d.id, d.name.clone(), d.format.to_string(), expanded, vars)
+            })
+            .collect();
         let plot_image = self.plot_image.clone();
         let status = self.session.status().to_string();
         let error = self.error.clone();
@@ -1103,12 +1316,21 @@ impl Render for StudioApp {
         let axis_caption = self.axis_caption.clone();
         let stats_text = self.stats_text.clone();
         let playing = self.interaction.playing;
-        let compare_mode = self.compare_mode;
-        let plot_titles: Vec<String> = self
+        let plot_titles: Vec<(String, String)> = self
             .session
             .plots()
             .iter()
-            .map(|p| format!("{} · {}", p.kind.as_str(), p.style.title))
+            .map(|p| {
+                let ds_name = Uuid::parse_str(&p.dataset_id)
+                    .ok()
+                    .map(DatasetId)
+                    .and_then(|id| self.session.dataset(id).map(|d| d.name.clone()))
+                    .unwrap_or_else(|| "…".into());
+                (
+                    p.id.clone(),
+                    format!("{} · {} · {}", ds_name, p.kind.as_str(), p.style.title),
+                )
+            })
             .collect();
         let active_plot_index = self.session.active_plot_index();
         let active_plot = self.session.active_plot().cloned();
@@ -1165,37 +1387,34 @@ impl Render for StudioApp {
                 style.border_2().border_color(drop_accent).bg(drop_soft)
             })
             .child(chrome_bar(locale, empty, has_workspace, &colors, cx))
-            .child(if empty {
-                hero_empty(locale, &recent, &colors, cx).into_any_element()
-            } else {
-                workbench(
-                    locale,
-                    main_tab,
-                    &colors,
-                    &datasets,
-                    &variables,
-                    selected_ds,
-                    selected_var.as_deref(),
-                    dataset_summary,
-                    variable_meta.as_ref(),
-                    plot_image,
-                    plot_epoch,
-                    probe,
-                    axis_caption,
-                    stats_text,
-                    playing,
-                    compare_mode,
-                    &plot_titles,
-                    active_plot_index,
-                    error.clone(),
-                    active_plot.as_ref(),
-                    &dims,
-                    has_workspace,
-                    workspace_label.as_deref(),
-                    cx,
-                )
-                .into_any_element()
-            })
+            .child(workbench(
+                locale,
+                &colors,
+                &connections,
+                connection_filter,
+                selected_ds,
+                selected_var.as_deref(),
+                dataset_summary,
+                variable_meta.as_ref(),
+                plot_image,
+                plot_epoch,
+                probe,
+                axis_caption,
+                stats_text,
+                playing,
+                &tabs,
+                active_tab,
+                &plot_titles,
+                active_plot_index,
+                error.clone(),
+                active_plot.as_ref(),
+                &dims,
+                has_workspace,
+                workspace_label.as_deref(),
+                &recent,
+                empty,
+                cx,
+            ))
             .child(status_bar(locale, &status, &error, &colors, cx))
             .when(settings_open, |el| {
                 el.child(settings_overlay(
@@ -1219,53 +1438,46 @@ fn chrome_bar(
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    // DBX-style toolbar: primary actions on the left, utilities on the right.
     div()
         .flex()
         .flex_row()
         .items_center()
-        .gap_3()
-        .px_4()
-        .py_2()
+        .gap_1()
+        .px_3()
+        .py_1p5()
         .border_b_1()
         .border_color(cx.theme().border)
         .bg(ConsoleColors::to_rgb(colors.panel))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(10.))
-                        .h(px(10.))
-                        .rounded_full()
-                        .bg(colors.accent_rgb()),
-                )
-                .child(Label::new(APP_NAME).font_semibold().text_sm()),
+            Button::new("open")
+                .label(t("action.open", locale))
+                .icon(IconName::Plus)
+                .ghost()
+                .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
         )
-        .child(div().flex_1())
+        .child(
+            Button::new("open-workspace")
+                .label(t("action.open_workspace", locale))
+                .icon(IconName::FolderOpen)
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
+        )
+        .child(
+            Button::new("open-path")
+                .label(t("action.path", locale))
+                .ghost()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.show_path_dialog(window, cx);
+                })),
+        )
         .when(!empty, |el| {
-            el            .child(
-                Button::new("open")
-                    .label(t("action.open", locale))
-                    .icon(IconName::FolderOpen)
-                    .primary()
-                    .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
-            )
-            .child(
-                Button::new("open-workspace")
-                    .label(t("action.open_workspace", locale))
+            el.child(
+                Button::new("save-workspace")
+                    .label(t("action.save_workspace", locale))
+                    .icon(IconName::HardDrive)
                     .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
-            )
-            .child(
-                Button::new("open-path")
-                    .label(t("action.path", locale))
-                    .ghost()
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_path_dialog(window, cx);
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.save_workspace(cx))),
             )
             .child(
                 Button::new("close-all")
@@ -1282,6 +1494,13 @@ fn chrome_bar(
                 )
             })
         })
+        .child(div().flex_1())
+        .child(
+            Label::new(APP_NAME)
+                .text_xs()
+                .font_semibold()
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
+        )
         .child(
             Button::new("settings")
                 .icon(IconName::Settings)
@@ -1293,7 +1512,495 @@ fn chrome_bar(
         )
 }
 
-fn hero_empty(
+fn workbench(
+    locale: Locale,
+    colors: &ConsoleColors,
+    connections: &[(DatasetId, String, String, bool, Vec<(String, String, String)>)],
+    connection_filter: Entity<InputState>,
+    selected_ds: Option<DatasetId>,
+    selected_var: Option<&str>,
+    dataset_summary: Option<(String, String, String, usize)>,
+    variable_meta: Option<&VariableMetadata>,
+    plot_image: Option<Arc<RenderImage>>,
+    plot_epoch: String,
+    probe: SharedString,
+    axis_caption: SharedString,
+    stats_text: SharedString,
+    playing: bool,
+    tabs: &[(ContentTab, String)],
+    active_tab: Option<usize>,
+    plot_titles: &[(String, String)],
+    active_plot_index: Option<usize>,
+    error: SharedString,
+    active_plot: Option<&plot_core::PlotDocument>,
+    dims: &[(String, DimSel)],
+    has_workspace: bool,
+    workspace_label: Option<&str>,
+    recent: &[RecentEntry],
+    empty_session: bool,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let active = active_tab.and_then(|i| tabs.get(i).map(|(tab, _)| tab.clone()));
+    let crumb = match &active {
+        Some(ContentTab::File { .. }) => dataset_summary.as_ref().map(|(name, format, _, n)| {
+            format!(
+                "{} · {} · {} {}",
+                name,
+                format,
+                n,
+                t("meta.fields", locale)
+            )
+        }),
+        Some(ContentTab::Plot { .. }) => active_plot.map(|p| {
+            format!("{} · {} · {}", p.kind.as_str(), p.variable, p.style.title)
+        }),
+        Some(ContentTab::Compare) => Some(t("tab.compare", locale).to_string()),
+        None => None,
+    };
+    div()
+        .flex()
+        .flex_row()
+        .flex_1()
+        .min_h_0()
+        .child(catalog_rail(
+            locale,
+            colors,
+            connections,
+            connection_filter,
+            selected_ds,
+            selected_var,
+            has_workspace,
+            workspace_label,
+            empty_session,
+            cx,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(!empty_session, |el| {
+                    el.child(content_tab_bar(locale, colors, tabs, active_tab, cx))
+                        .when_some(crumb, |el, text| {
+                            el.child(
+                                div()
+                                    .px_3()
+                                    .py_1()
+                                    .border_b_1()
+                                    .border_color(cx.theme().border)
+                                    .bg(ConsoleColors::to_rgb(colors.panel))
+                                    .child(
+                                        Label::new(text)
+                                            .text_xs()
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    ),
+                            )
+                        })
+                })
+                .child(match active {
+                    Some(ContentTab::File { .. }) => inspect_pane(
+                        locale,
+                        colors,
+                        dataset_summary,
+                        variable_meta,
+                        cx,
+                    )
+                    .into_any_element(),
+                    Some(ContentTab::Plot { .. }) => visualize_pane(
+                        locale,
+                        colors,
+                        plot_image,
+                        plot_epoch,
+                        probe,
+                        axis_caption,
+                        playing,
+                        false,
+                        plot_titles,
+                        active_plot_index,
+                        error,
+                        active_plot.map(|p| p.time_index).unwrap_or(0),
+                        active_plot.map(|p| p.kind),
+                        active_plot.is_some_and(|p| p.style.title.starts_with("speed(")),
+                        cx,
+                    )
+                    .into_any_element(),
+                    Some(ContentTab::Compare) => visualize_pane(
+                        locale,
+                        colors,
+                        plot_image,
+                        plot_epoch,
+                        probe,
+                        axis_caption,
+                        playing,
+                        true,
+                        plot_titles,
+                        active_plot_index,
+                        error,
+                        active_plot.map(|p| p.time_index).unwrap_or(0),
+                        active_plot.map(|p| p.kind),
+                        active_plot.is_some_and(|p| p.style.title.starts_with("speed(")),
+                        cx,
+                    )
+                    .into_any_element(),
+                    None if empty_session => home_pane(locale, recent, colors, cx).into_any_element(),
+                    None => editor_empty(locale, colors).into_any_element(),
+                }),
+        )
+        .when(!empty_session, |el| {
+            el.child(inspector_rail(
+                locale,
+                colors,
+                variable_meta,
+                active_plot,
+                dims,
+                stats_text,
+                cx,
+            ))
+        })
+}
+
+fn catalog_rail(
+    locale: Locale,
+    colors: &ConsoleColors,
+    connections: &[(DatasetId, String, String, bool, Vec<(String, String, String)>)],
+    connection_filter: Entity<InputState>,
+    selected_ds: Option<DatasetId>,
+    selected_var: Option<&str>,
+    has_workspace: bool,
+    workspace_label: Option<&str>,
+    empty_session: bool,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .w(px(280.))
+        .min_h_0()
+        .border_r_1()
+        .border_color(cx.theme().border)
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(
+                    Label::new(t("panel.connections", locale))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new("rail-add")
+                        .icon(IconName::Plus)
+                        .ghost()
+                        .tooltip(t("action.open", locale))
+                        .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
+                )
+                .when(selected_ds.is_some(), |el| {
+                    el.child(
+                        Button::new("rail-remove")
+                            .icon(IconName::Delete)
+                            .ghost()
+                            .tooltip(t("action.close_file", locale))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(id) = this.selected_dataset {
+                                    this.close_dataset_id(id, cx);
+                                }
+                            })),
+                    )
+                })
+                .when(has_workspace, |el| {
+                    el.child(
+                        Button::new("rail-close-ws")
+                            .icon(IconName::Close)
+                            .ghost()
+                            .tooltip(t("action.close_workspace", locale))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_active_workspace(cx)
+                            })),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .px_2()
+                .py_1p5()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(Input::new(&connection_filter).w_full()),
+        )
+        .when(has_workspace, |el| {
+            el.child(
+                Label::new(format!(
+                    "{} · {}",
+                    t("recent.workspace", locale),
+                    workspace_label.unwrap_or("…")
+                ))
+                .text_xs()
+                .px_3()
+                .py_1()
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
+            )
+        })
+        .when(empty_session, |el| {
+            el.child(
+                Label::new(t("connections.empty", locale))
+                    .text_sm()
+                    .px_3()
+                    .py_3()
+                    .text_color(ConsoleColors::to_rgb(colors.muted)),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .p_1()
+                .gap_0p5()
+                .overflow_hidden()
+                .children(connections.iter().flat_map(|(id, name, format, expanded, vars)| {
+                    let id = *id;
+                    let expanded = *expanded;
+                    let selected = selected_ds == Some(id);
+                    let mut rows = Vec::new();
+                    rows.push(
+                        div()
+                            .id(ElementId::Name(format!("ds-{id}").into()))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .px_1()
+                            .py_1()
+                            .rounded_md()
+                            .when(selected, |el| {
+                                el.bg(ConsoleColors::to_rgb(colors.accent_soft))
+                            })
+                            .hover(|el| {
+                                el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.55))
+                            })
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("ds-expand-{id}").into()))
+                                    .cursor_pointer()
+                                    .p_0p5()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_connection_expand(id, cx);
+                                    }))
+                                    .child(if expanded {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("ds-select-{id}").into()))
+                                    .flex()
+                                    .flex_row()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                        this.select_connection(id, cx);
+                                        if event.click_count() == 2 {
+                                            this.open_file_tab(id, true, cx);
+                                        }
+                                    }))
+                                    .child(IconName::FolderClosed)
+                                    .child(
+                                        Label::new(name.clone())
+                                            .text_sm()
+                                            .font_semibold(),
+                                    )
+                                    .child(div().flex_1())
+                                    .child(format_pill(format.clone(), colors)),
+                            )
+                            .child(
+                                Button::new(format!("close-ds-{id}"))
+                                    .icon(IconName::Close)
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.close_dataset_id(id, cx);
+                                    })),
+                            )
+                            .into_any_element(),
+                    );
+                    if expanded {
+                        for (vname, long, shape) in vars {
+                            let selected_v = selected_var == Some(vname.as_str());
+                            let name_owned = vname.clone();
+                            let long = long.clone();
+                            let shape = shape.clone();
+                            let vname = vname.clone();
+                            rows.push(
+                                div()
+                                    .id(ElementId::Name(
+                                        format!("var-{id}-{vname}").into(),
+                                    ))
+                                    .ml_4()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .when(selected_v, |el| {
+                                        el.bg(ConsoleColors::to_rgb(colors.accent_soft))
+                                            .border_l_2()
+                                            .border_color(colors.accent_rgb())
+                                    })
+                                    .hover(|el| {
+                                        el.bg(
+                                            ConsoleColors::to_rgb(colors.accent_soft).opacity(0.45),
+                                        )
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                        this.selected_dataset = Some(id);
+                                        this.selected_variable = Some(name_owned.clone());
+                                        if event.click_count() == 2 {
+                                            this.open_file_tab(id, true, cx);
+                                        } else {
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child(Label::new(long).text_sm())
+                                    .child(
+                                        Label::new(format!("{vname}  {shape}"))
+                                            .text_xs()
+                                            .font_family(SharedString::from("monospace"))
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    rows
+                })),
+        )
+}
+
+fn format_pill(format: String, colors: &ConsoleColors) -> impl IntoElement {
+    div()
+        .px_1p5()
+        .py_0p5()
+        .rounded_sm()
+        .bg(ConsoleColors::to_rgb(colors.accent_soft))
+        .child(
+            Label::new(format)
+                .text_xs()
+                .font_semibold()
+                .text_color(colors.accent_rgb()),
+        )
+}
+
+fn rail_label(title: String, colors: &ConsoleColors) -> impl IntoElement {
+    div()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(0x000000).opacity(0.06))
+        .child(
+            Label::new(title.to_ascii_uppercase())
+                .text_xs()
+                .font_semibold()
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
+        )
+}
+
+fn content_tab_bar(
+    locale: Locale,
+    colors: &ConsoleColors,
+    tabs: &[(ContentTab, String)],
+    active_tab: Option<usize>,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_0()
+        .px_1()
+        .pt_1()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .bg(ConsoleColors::to_rgb(colors.canvas))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_w_0()
+                .gap_0()
+                .overflow_hidden()
+                .children(tabs.iter().enumerate().map(|(i, (tab, title))| {
+                    let selected = active_tab == Some(i);
+                    let icon = match tab {
+                        ContentTab::File { .. } => IconName::File,
+                        ContentTab::Plot { .. } => IconName::HardDrive,
+                        ContentTab::Compare => IconName::ArrowRight,
+                    };
+                    div()
+                        .id(ElementId::Name(format!("content-tab-{i}").into()))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .px_3()
+                        .py_1p5()
+                        .max_w(px(240.))
+                        .cursor_pointer()
+                        .border_r_1()
+                        .border_color(cx.theme().border)
+                        .when(selected, |el| {
+                            el.bg(ConsoleColors::to_rgb(colors.panel))
+                                .border_t_2()
+                                .border_color(colors.accent_rgb())
+                        })
+                        .when(!selected, |el| {
+                            el.hover(|el| {
+                                el.bg(ConsoleColors::to_rgb(colors.panel).opacity(0.7))
+                            })
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.activate_tab_at(i, cx);
+                        }))
+                        .child(icon)
+                        .child(
+                            Label::new(title.clone())
+                                .text_sm()
+                                .when(selected, |l| l.font_semibold()),
+                        )
+                        .child(
+                            Button::new(format!("close-tab-{i}"))
+                                .icon(IconName::Close)
+                                .ghost()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.close_tab_at(i, cx);
+                                })),
+                        )
+                })),
+        )
+        .child(
+            Button::new("open-compare-tab")
+                .label(t("action.compare", locale))
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
+        )
+}
+
+fn home_pane(
     locale: Locale,
     recent: &[RecentEntry],
     colors: &ConsoleColors,
@@ -1301,50 +2008,22 @@ fn hero_empty(
 ) -> impl IntoElement {
     let has_recent = !recent.is_empty();
     div()
-        .relative()
         .flex()
+        .flex_col()
         .flex_1()
         .min_h_0()
-        .items_center()
-        .justify_center()
         .overflow_hidden()
-        .bg(ConsoleColors::to_rgb(colors.hero_a))
+        .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
             div()
-                .absolute()
-                .inset_0()
-                .bg(ConsoleColors::to_rgb(colors.hero_b))
-                .opacity(0.55),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
                 .flex()
                 .flex_col()
-                .justify_between()
-                .py_16()
-                .px_12()
-                .opacity(0.18)
-                .children((0..5).map(|_| {
-                    div()
-                        .w_full()
-                        .h(px(1.))
-                        .bg(ConsoleColors::to_rgb(colors.grid))
-                })),
-        )
-        .child(
-            div()
-                .relative()
-                .flex()
-                .flex_col()
-                .items_center()
+                .flex_1()
+                .min_h_0()
+                .p_8()
                 .gap_5()
-                .px_8()
-                .w(px(560.))
-                .max_w(px(640.))
                 .child(
-                    Label::new(t("browse.hero", locale))
+                    Label::new(APP_NAME)
                         .text_3xl()
                         .font_semibold()
                         .text_color(ConsoleColors::to_rgb(colors.ink)),
@@ -1355,61 +2034,80 @@ fn hero_empty(
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(
-                    Label::new(t("action.open.hint", locale))
+                    Label::new(t("home.toolbar_hint", locale))
                         .text_sm()
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(
                     div()
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
+                        .flex_col()
+                        .gap_1()
+                        .p_4()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(ConsoleColors::to_rgb(colors.panel))
                         .child(
-                            Button::new("hero-open-file")
-                                .label(t("action.open", locale))
-                                .icon(IconName::FolderOpen)
-                                .primary()
-                                .large()
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.open_file(window, cx)),
-                                ),
+                            Label::new(t("settings.about", locale))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(colors.accent_rgb()),
                         )
                         .child(
-                            Button::new("hero-open-workspace")
-                                .label(t("action.open_workspace", locale))
-                                .large()
-                                .on_click(cx.listener(|this, _, _, cx| this.open_workspace(cx))),
+                            Label::new(format!(
+                                "{}: {} {}",
+                                t("settings.version", locale),
+                                APP_NAME,
+                                APP_VERSION
+                            ))
+                            .text_sm()
+                            .font_family(SharedString::from("monospace")),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{}: {}",
+                                t("settings.license", locale),
+                                APP_LICENSE
+                            ))
+                            .text_sm()
+                            .font_family(SharedString::from("monospace")),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{}: {}",
+                                t("settings.formats", locale),
+                                t("status.formats", locale)
+                            ))
+                            .text_sm(),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{}: Rust · GPUI Kit · Plot Engine",
+                                t("settings.stack", locale)
+                            ))
+                            .text_sm()
+                            .text_color(ConsoleColors::to_rgb(colors.muted)),
                         ),
-                )
-                .child(
-                    Button::new("hero-path")
-                        .label(t("action.path", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.show_path_dialog(window, cx);
-                        })),
                 )
                 .child(
                     Label::new(t("drop.hint", locale))
                         .text_sm()
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
-                .when(has_recent, |el| {
-                    el.child(
-                        div()
-                            .mt_2()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                Label::new(t("recent.title", locale))
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
-                            )
-                            .children(recent.iter().take(8).enumerate().map(|(i, entry)| {
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            Label::new(t("recent.title", locale))
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .when(has_recent, |el| {
+                            el.children(recent.iter().take(8).enumerate().map(|(i, entry)| {
                                 let entry = entry.clone();
                                 let name = entry
                                     .path
@@ -1467,368 +2165,39 @@ fn hero_empty(
                                             .text_xs()
                                             .text_color(ConsoleColors::to_rgb(colors.muted)),
                                     )
-                            })),
-                    )
-                })
-                .when(!has_recent, |el| {
-                    el.child(
-                        Label::new(t("recent.empty", locale))
-                            .text_sm()
-                            .text_color(ConsoleColors::to_rgb(colors.muted)),
-                    )
-                }),
+                            }))
+                        })
+                        .when(!has_recent, |el| {
+                            el.child(
+                                Label::new(t("recent.empty", locale))
+                                    .text_sm()
+                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
+                            )
+                        }),
+                ),
         )
 }
 
-fn workbench(
-    locale: Locale,
-    main_tab: MainTab,
-    colors: &ConsoleColors,
-    datasets: &[(DatasetId, String, String)],
-    variables: &[(String, String, String)],
-    selected_ds: Option<DatasetId>,
-    selected_var: Option<&str>,
-    dataset_summary: Option<(String, String, String, usize)>,
-    variable_meta: Option<&VariableMetadata>,
-    plot_image: Option<Arc<RenderImage>>,
-    plot_epoch: String,
-    probe: SharedString,
-    axis_caption: SharedString,
-    stats_text: SharedString,
-    playing: bool,
-    compare_mode: bool,
-    plot_titles: &[String],
-    active_plot_index: Option<usize>,
-    error: SharedString,
-    active_plot: Option<&plot_core::PlotDocument>,
-    dims: &[(String, DimSel)],
-    has_workspace: bool,
-    workspace_label: Option<&str>,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_row()
-        .flex_1()
-        .min_h_0()
-        .child(catalog_rail(
-            locale,
-            colors,
-            datasets,
-            variables,
-            selected_ds,
-            selected_var,
-            has_workspace,
-            workspace_label,
-            cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(segmented_tabs(locale, main_tab, colors, cx))
-                .child(match main_tab {
-                    MainTab::Data => inspect_pane(
-                        locale,
-                        colors,
-                        dataset_summary,
-                        variable_meta,
-                        cx,
-                    )
-                    .into_any_element(),
-                    MainTab::Plot => visualize_pane(
-                        locale,
-                        colors,
-                        plot_image,
-                        plot_epoch,
-                        probe,
-                        axis_caption,
-                        playing,
-                        compare_mode,
-                        plot_titles,
-                        active_plot_index,
-                        error,
-                        active_plot.map(|p| p.time_index).unwrap_or(0),
-                        active_plot.map(|p| p.kind),
-                        active_plot.is_some_and(|p| p.style.title.starts_with("speed(")),
-                        cx,
-                    )
-                    .into_any_element(),
-                }),
-        )
-        .child(inspector_rail(
-            locale,
-            colors,
-            variable_meta,
-            active_plot,
-            dims,
-            stats_text,
-            cx,
-        ))
-}
-
-fn catalog_rail(
-    locale: Locale,
-    colors: &ConsoleColors,
-    datasets: &[(DatasetId, String, String)],
-    variables: &[(String, String, String)],
-    selected_ds: Option<DatasetId>,
-    selected_var: Option<&str>,
-    has_workspace: bool,
-    workspace_label: Option<&str>,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
+fn editor_empty(locale: Locale, colors: &ConsoleColors) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .w(px(292.))
+        .flex_1()
         .min_h_0()
-        .border_r_1()
-        .border_color(cx.theme().border)
-        .bg(ConsoleColors::to_rgb(colors.panel))
-        .child(rail_label(t("panel.catalog", locale), colors))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .pt_2()
-                .child(
-                    Label::new(t("panel.datasets", locale).to_ascii_uppercase())
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_1()
-                        .when(has_workspace, |el| {
-                            el.child(
-                                Button::new("rail-close-ws")
-                                    .label(t("action.close_workspace", locale))
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_active_workspace(cx)
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new("rail-close-all")
-                                .label(t("action.close_all", locale))
-                                .ghost()
-                                .on_click(cx.listener(|this, _, _, cx| this.close_all(cx))),
-                        ),
-                ),
-        )
-        .when(has_workspace, |el| {
-            el.child(
-                Label::new(format!(
-                    "{} · {}",
-                    t("recent.workspace", locale),
-                    workspace_label.unwrap_or("…")
-                ))
-                .text_xs()
-                .px_3()
-                .pb_1()
-                .text_color(ConsoleColors::to_rgb(colors.muted)),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .p_2()
-                .gap_1()
-                .children(datasets.iter().map(|(id, name, format)| {
-                    let id = *id;
-                    let selected = selected_ds == Some(id);
-                    div()
-                        .id(ElementId::Name(format!("ds-{id}").into()))
-                        .px_2()
-                        .py_1p5()
-                        .rounded_md()
-                        .when(selected, |el| el.bg(ConsoleColors::to_rgb(colors.accent_soft)))
-                        .hover(|el| el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.65)))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .id(ElementId::Name(format!("ds-select-{id}").into()))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.selected_dataset = Some(id);
-                                            this.selected_variable =
-                                                this.session.dataset(id).and_then(|d| {
-                                                    d.variables().first().map(|v| v.name.clone())
-                                                });
-                                            this.main_tab = MainTab::Data;
-                                            cx.notify();
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    Label::new(name.clone())
-                                                        .text_sm()
-                                                        .font_semibold(),
-                                                )
-                                                .child(format_pill(format.clone(), colors)),
-                                        ),
-                                )
-                                .child(
-                                    Button::new(format!("close-ds-{id}"))
-                                        .label("×")
-                                        .ghost()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.close_dataset_id(id, cx);
-                                        })),
-                                ),
-                        )
-                })),
-        )
-        .child(rail_label(t("panel.variables", locale), colors))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .p_2()
-                .gap_0p5()
-                .overflow_hidden()
-                .children(variables.iter().map(|(name, long, shape)| {
-                    let selected = selected_var == Some(name.as_str());
-                    let name_owned = name.clone();
-                    div()
-                        .id(ElementId::Name(format!("var-{name}").into()))
-                        .px_2()
-                        .py_1p5()
-                        .rounded_md()
-                        .when(selected, |el| {
-                            el.bg(ConsoleColors::to_rgb(colors.accent_soft))
-                                .border_l_2()
-                                .border_color(colors.accent_rgb())
-                        })
-                        .hover(|el| el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.55)))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_variable = Some(name_owned.clone());
-                            this.main_tab = MainTab::Data;
-                            cx.notify();
-                        }))
-                        .child(Label::new(long.clone()).text_sm())
-                        .child(
-                            Label::new(format!("{name}  {shape}"))
-                                .text_xs()
-                                .font_family(SharedString::from("monospace"))
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                })),
-        )
-}
-
-fn format_pill(format: String, colors: &ConsoleColors) -> impl IntoElement {
-    div()
-        .px_1p5()
-        .py_0p5()
-        .rounded_sm()
-        .bg(ConsoleColors::to_rgb(colors.accent_soft))
-        .child(
-            Label::new(format)
-                .text_xs()
-                .font_semibold()
-                .text_color(colors.accent_rgb()),
-        )
-}
-
-fn rail_label(title: String, colors: &ConsoleColors) -> impl IntoElement {
-    div()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(0x000000).opacity(0.06))
-        .child(
-            Label::new(title.to_ascii_uppercase())
-                .text_xs()
-                .font_semibold()
-                .text_color(ConsoleColors::to_rgb(colors.muted)),
-        )
-}
-
-fn segmented_tabs(
-    locale: Locale,
-    active: MainTab,
-    colors: &ConsoleColors,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    let seg = |id: &'static str,
-               label: String,
-               selected: bool,
-               target: MainTab,
-               colors: &ConsoleColors,
-               cx: &mut Context<StudioApp>| {
-        Button::new(id)
-            .label(label)
-            .when(selected, |b| b.primary())
-            .when(!selected, |b| b.ghost())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.main_tab = target;
-                cx.notify();
-            }))
-            .rounded_md()
-            .when(selected, |b| b.bg(colors.accent_rgb()))
-    };
-
-    div()
-        .flex()
-        .flex_row()
         .items_center()
-        .gap_1()
-        .px_3()
-        .py_2()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .bg(ConsoleColors::to_rgb(colors.panel))
+        .justify_center()
+        .gap_2()
+        .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap_1()
-                .p_1()
-                .rounded_lg()
-                .bg(ConsoleColors::to_rgb(colors.canvas))
-                .child(seg(
-                    "tab-data",
-                    t("panel.browse", locale),
-                    active == MainTab::Data,
-                    MainTab::Data,
-                    colors,
-                    cx,
-                ))
-                .child(seg(
-                    "tab-plot",
-                    t("panel.plot", locale),
-                    active == MainTab::Plot,
-                    MainTab::Plot,
-                    colors,
-                    cx,
-                )),
+            Label::new(t("editor.empty", locale))
+                .text_lg()
+                .font_semibold()
+                .text_color(ConsoleColors::to_rgb(colors.ink)),
+        )
+        .child(
+            Label::new(t("editor.empty.hint", locale))
+                .text_sm()
+                .text_color(ConsoleColors::to_rgb(colors.muted)),
         )
 }
 
@@ -1844,15 +2213,82 @@ fn inspect_pane(
         .flex_col()
         .flex_1()
         .min_h_0()
-        .p_5()
-        .gap_4()
         .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
-            Label::new(t("browse.hint", locale))
-                .text_sm()
-                .text_color(ConsoleColors::to_rgb(colors.muted)),
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(ConsoleColors::to_rgb(colors.panel))
+                .child(
+                    Label::new(t("panel.plot", locale))
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Button::new("file-heatmap")
+                        .label(t("action.heatmap", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.plot_selected(PlotKind::Heatmap, cx)
+                        })),
+                )
+                .child(
+                    Button::new("file-line")
+                        .label(t("action.line", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.plot_selected(PlotKind::Line, cx)
+                        })),
+                )
+                .child(
+                    Button::new("file-scatter")
+                        .label(t("action.scatter", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.plot_selected(PlotKind::Scatter, cx)
+                        })),
+                )
+                .child(
+                    Button::new("file-contour")
+                        .label(t("action.contour", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.plot_contour(cx))),
+                )
+                .child(
+                    Button::new("file-vector")
+                        .label(t("action.vector", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.plot_vector_speed(cx))),
+                )
+                .child(
+                    Button::new("file-compare")
+                        .label(t("action.compare", locale))
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
+                ),
         )
-        .child(match dataset {
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .p_5()
+                .gap_4()
+                .child(
+                    Label::new(t("browse.hint", locale))
+                        .text_sm()
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(match dataset {
             None => div()
                 .flex()
                 .flex_1()
@@ -1906,7 +2342,8 @@ fn inspect_pane(
                     None => div().into_any_element(),
                 })
                 .into_any_element(),
-        })
+                }),
+        )
 }
 
 fn meta_sheet(
@@ -2016,7 +2453,7 @@ fn visualize_pane(
     axis_caption: SharedString,
     playing: bool,
     compare_mode: bool,
-    plot_titles: &[String],
+    plot_titles: &[(String, String)],
     active_plot_index: Option<usize>,
     error: SharedString,
     time_index: usize,
@@ -2114,7 +2551,7 @@ fn visualize_pane(
                                 .label(t("action.compare", locale))
                                 .when(compare_mode, |b| b.primary())
                                 .when(!compare_mode, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
+                                .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
                         )
                         .child(
                             Button::new("export")
@@ -2200,25 +2637,57 @@ fn visualize_pane(
             el.child(
                 div()
                     .flex()
-                    .flex_row()
-                    .flex_wrap()
+                    .flex_col()
                     .gap_1()
                     .px_3()
                     .py_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
-                    .children(plot_titles.iter().enumerate().map(|(i, title)| {
-                        let selected = active_plot_index == Some(i);
-                        Button::new(format!("plot-tab-{i}"))
-                            .label(title.clone())
-                            .when(selected, |b| b.primary())
-                            .when(!selected, |b| b.ghost())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.session.set_active_plot(i);
-                                this.interaction.view = None;
-                                this.rebuild_plot(cx);
-                            }))
-                    })),
+                    .child(
+                        Label::new(t("compare.picker", locale))
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(plot_titles.iter().enumerate().map(|(i, (_id, title))| {
+                                let selected = active_plot_index == Some(i);
+                                Button::new(format!("compare-plot-{i}"))
+                                    .label(title.clone())
+                                    .when(selected, |b| b.primary())
+                                    .when(!selected, |b| b.ghost())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.session.set_active_plot(i);
+                                        if let Some(p) = this.session.active_plot() {
+                                            if let Ok(u) = Uuid::parse_str(&p.dataset_id) {
+                                                this.selected_dataset = Some(DatasetId(u));
+                                                this.selected_variable = Some(p.variable.clone());
+                                            }
+                                        }
+                                        this.interaction.view = None;
+                                        this.rebuild_plot(cx);
+                                    }))
+                            })),
+                    ),
+            )
+        })
+        .when(compare_mode && plot_titles.is_empty(), |el| {
+            el.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Label::new(t("compare.empty", locale))
+                            .text_sm()
+                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                    ),
             )
         })
         .child(

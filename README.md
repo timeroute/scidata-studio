@@ -8,9 +8,9 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 
 ## Features
 
-- Desktop workbench: catalog, Inspect (copyable metadata), Visualize, inspector / slice / stats
+- Desktop workbench (database-IDE style): sidebar connections, multi-tab editors (data / plot / compare), inspector / slice / stats
 - Bilingual UI (English / 简体中文) and light / dark themes (follow system by default)
-- Progressive workflow: empty start (Open file / Open workspace + recent) → inspect → plot on demand
+- Progressive workflow: toolbar + sidebar + content from launch → open via toolbar → double-click connection → plot/compare in new tabs
 - Formats: NetCDF (groups), HDF5 (named dims / coords), GRIB (parameter semantics), Demo
 - Editable slices: All / Index / Range with stride
 - Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines), vector speed √(u²+v²)
@@ -84,13 +84,13 @@ cargo run -p scidata-studio
 
 On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. File dialogs use OS natives via `rfd` (Windows / macOS dialogs; Linux `xdg-desktop-portal`). If the system picker is missing, use drag-and-drop or **Enter path**.
 
-The window starts empty. Typical flow:
+At launch the shell already shows toolbar, sidebar, and content (version / about + recent). Typical flow:
 
-1. **Open file**, drag a `.nc` / `.h5` / `.grib2` onto the window, or use **Enter path**
-2. Browse datasets and variables; review metadata on the **Data** tab
-3. Click **Heatmap** / **Line** only when you want a plot (**Plot** tab)
+1. Use the toolbar **Open file**, drag a `.nc` / `.h5` / `.grib2` onto the window, or **Enter path**
+2. Double-click a connection in the sidebar to open a **Data** tab and inspect metadata
+3. Click **Heatmap** / **Line** to open a new **Plot** tab; use **Compare** to switch plots across files
 4. Step time with **◀ Time / Time ▶** when a plot exists
-5. Use **Settings** for language, theme, and version info
+5. Use **Settings** for language and theme
 6. Use **Export ▾** to save CSV or a plot PNG
 
 ### Generate a sample NetCDF
