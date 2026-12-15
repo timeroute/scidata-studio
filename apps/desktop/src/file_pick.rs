@@ -5,7 +5,8 @@
 //!   zenity — this crate does not spawn zenity
 //!
 //! When Linux looks to have neither a session bus nor zenity on `PATH`, open
-//! returns [`PickOutcomeMulti::Unavailable`] so the UI can offer Enter path / drop.
+//! returns [`PickOutcomeMulti::Unavailable`] so the UI can show an error and
+//! fall back to drag-and-drop.
 
 use std::path::{Path, PathBuf};
 

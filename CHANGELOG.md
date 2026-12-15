@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Optional `netcdf` / `hdf5` Cargo features (default on); Demo + GRIB always available
 - Windows / macOS local build notes and GitHub Actions CI (`ubuntu` / `macos` / `windows`, compile only — no versioned releases yet)
 - Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts
-- File drag-and-drop import; **Enter path** dialog when the system picker is unavailable
+- File drag-and-drop import when the system picker is unavailable
 - Open/save via `rfd` (OS native / xdg-desktop-portal); `scripts/env.sh` can start a session D-Bus for portal on VMs
 - Heatmap colorbar picker with curated defaults (viridis / plasma / inferno / magma / cividis / turbo / coolwarm)
 - 1D plots: Line/Scatter type switch and X-axis dimension picker; indexed dims steppable in the inspector
@@ -33,17 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Removed the workspace save/restore concept; open files and recent list only
-- Empty start is toolbar + sidebar + content, with a persisted recent files list
+- Removed the workspace save/restore concept; open files and sidebar connections only
+- Removed Enter path; open via system file picker or drag-and-drop only
+- Empty start is toolbar + sidebar + content; content shows version/about only (no Recent panel)
+- Sidebar persists every opened-file connection; Close file keeps the entry, Remove deletes it; double-click or context Open loads the file
 - Merged “Open many” into Open files (multi-select)
-- IDE-style layout from launch: toolbar + sidebar + content; empty content shows version/about and recent. Double-click opens a data tab; plot and compare each open their own tabs
+- IDE-style layout from launch: toolbar + sidebar + content; empty content shows version/about. Double-click / Open opens a data tab; plot and compare each open their own tabs
 - Plot actions (Heatmap / Line / Contour / …) stay off the global chrome bar
 - Removed auto-load Demo and the Load Demo toolbar action from the desktop UI
 
 ### Fixed
 
 - Contour overlays use the `contour` crate (d3-contour), Chaikin densify, Xiaolin Wu antialiased strokes, and rim filtering so isolines stay smooth without a domain-edge frame
-- Open file falls back to Enter path when Linux has no portal/zenity backend
+- Open file shows a clear error (and relies on drag-and-drop) when Linux has no portal/zenity backend
 - Export is a dropdown: choose CSV or PNG; each opens one save dialog
 
 ## [0.1.0] - 2026-12-14

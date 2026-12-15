@@ -10,12 +10,12 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 
 - Desktop workbench (database-IDE style): sidebar connections, multi-tab editors (data / plot / compare), inspector / slice / stats
 - Bilingual UI (English / 简体中文) and light / dark themes (follow system by default)
-- Progressive workflow: toolbar + sidebar + content from launch → open via toolbar → double-click connection → plot/compare in new tabs
+- Progressive workflow: toolbar + sidebar + content from launch → open via toolbar → double-click / right-click Open on a saved connection → plot/compare in new tabs
 - Formats: NetCDF (groups), HDF5 (named dims / coords), GRIB (parameter semantics), Demo
 - Editable slices: All / Index / Range with stride
 - Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines), vector speed √(u²+v²)
 - Real coordinate axes + units; mouse probe; scroll zoom / drag pan; time play
-- Stats (min/max/mean/NaN); multi-plot compare tabs; recent files list
+- Stats (min/max/mean/NaN); multi-plot compare tabs; persisted sidebar connections (Close keeps the entry; Remove deletes it)
 - CSV (with coordinates) and PNG export
 
 ## Dependencies
@@ -82,12 +82,12 @@ source scripts/env.sh   # Linux: HDF5 prefix + lavapipe + session D-Bus when nee
 cargo run -p scidata-studio
 ```
 
-On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. File dialogs use OS natives via `rfd` (Windows / macOS dialogs; Linux `xdg-desktop-portal`). If the system picker is missing, use drag-and-drop or **Enter path**.
+On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. File dialogs use OS natives via `rfd` (Windows / macOS dialogs; Linux `xdg-desktop-portal`). If the system picker is missing, drag files onto the window.
 
-At launch the shell already shows toolbar, sidebar, and content (version / about + recent). Typical flow:
+At launch the shell already shows toolbar, sidebar, and content (version / about). Typical flow:
 
-1. Use the toolbar **Open file**, drag a `.nc` / `.h5` / `.grib2` onto the window, or **Enter path**
-2. Double-click a connection in the sidebar to open a **Data** tab and inspect metadata
+1. Use the toolbar **Open file**, or drag a `.nc` / `.h5` / `.grib2` onto the window — opened paths stay in the sidebar connection list
+2. Double-click or right-click **Open** on a connection to load it and open a **Data** tab; right-click **Close file** unloads data but keeps the entry; **Remove** deletes the saved connection
 3. Click **Heatmap** / **Line** to open a new **Plot** tab; use **Compare** to switch plots across files
 4. Step time with **◀ Time / Time ▶** when a plot exists
 5. Use **Settings** for language and theme

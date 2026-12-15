@@ -28,9 +28,10 @@ struct OpenDataset {
     reader: Arc<dyn format_api::FormatReader>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RecentKind {
+    #[default]
     File,
 }
 
@@ -42,22 +43,25 @@ impl RecentKind {
     }
 }
 
+/// A saved sidebar connection (scientific file path), kept after close.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RecentEntry {
+pub struct ConnectionEntry {
     pub path: PathBuf,
+    #[serde(default)]
     pub kind: RecentKind,
     /// Format / badge text (e.g. NetCDF).
     #[serde(default)]
     pub label: String,
 }
 
-/// Backward-compatible name for older references.
-pub type RecentFile = RecentEntry;
+/// Backward-compatible name for older recent-file references.
+pub type RecentEntry = ConnectionEntry;
+pub type RecentFile = ConnectionEntry;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct RecentStore {
+struct ConnectionStore {
     version: u32,
-    entries: Vec<RecentEntry>,
+    entries: Vec<ConnectionEntry>,
 }
 
 pub struct AppSession {
@@ -66,7 +70,8 @@ pub struct AppSession {
     plots: Vec<PlotDocument>,
     active_plot: Option<usize>,
     cache: SliceCache,
-    recent: Vec<RecentEntry>,
+    /// Persisted connection list shown in the sidebar.
+    connections: Vec<ConnectionEntry>,
     status: String,
 }
 
@@ -85,10 +90,10 @@ impl AppSession {
             plots: Vec::new(),
             active_plot: None,
             cache: SliceCache::new(64),
-            recent: Vec::new(),
+            connections: Vec::new(),
             status: "Ready".into(),
         };
-        session.load_recent();
+        session.load_connections();
         session
     }
 
@@ -99,20 +104,39 @@ impl AppSession {
             .map(|(id, _)| *id)
     }
 
-    fn recent_store_path() -> Option<PathBuf> {
+    fn connections_store_path() -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")?;
+        let dir = PathBuf::from(home).join(".config/scidata-studio");
+        // Prefer connections.json; fall back to legacy recent.json on first load.
+        Some(dir.join("connections.json"))
+    }
+
+    fn legacy_recent_store_path() -> Option<PathBuf> {
         let home = std::env::var_os("HOME")?;
         Some(PathBuf::from(home).join(".config/scidata-studio/recent.json"))
     }
 
-    fn load_recent(&mut self) {
-        let Some(path) = Self::recent_store_path() else {
-            return;
-        };
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return;
-        };
-        // Accept v1 store; skip legacy "workspace" entries. Also accept bare
-        // arrays of legacy {path,format} objects.
+    fn load_connections(&mut self) {
+        let paths = [
+            Self::connections_store_path(),
+            Self::legacy_recent_store_path(),
+        ];
+        for store_path in paths.into_iter().flatten() {
+            let Ok(text) = std::fs::read_to_string(&store_path) else {
+                continue;
+            };
+            if let Some(entries) = Self::parse_connection_store(&text) {
+                self.connections = entries;
+                // Migrate legacy recent.json into connections.json.
+                if store_path.ends_with("recent.json") {
+                    self.persist_connections();
+                }
+                return;
+            }
+        }
+    }
+
+    fn parse_connection_store(text: &str) -> Option<Vec<ConnectionEntry>> {
         #[derive(Deserialize)]
         struct LooseEntry {
             path: PathBuf,
@@ -126,66 +150,86 @@ impl AppSession {
             #[serde(default)]
             entries: Vec<LooseEntry>,
         }
-        if let Ok(store) = serde_json::from_str::<LooseStore>(&text) {
-            self.recent = store
-                .entries
-                .into_iter()
-                .filter(|e| e.kind.as_deref().unwrap_or("file") != "workspace")
-                .map(|e| RecentEntry {
-                    path: e.path,
-                    kind: RecentKind::File,
-                    label: e.label,
-                })
-                .take(12)
-                .collect();
-            return;
+        if let Ok(store) = serde_json::from_str::<LooseStore>(text) {
+            return Some(
+                store
+                    .entries
+                    .into_iter()
+                    .filter(|e| e.kind.as_deref().unwrap_or("file") != "workspace")
+                    .map(|e| ConnectionEntry {
+                        path: e.path,
+                        kind: RecentKind::File,
+                        label: e.label,
+                    })
+                    .collect(),
+            );
         }
         #[derive(Deserialize)]
         struct Legacy {
             path: PathBuf,
             format: String,
         }
-        if let Ok(legacy) = serde_json::from_str::<Vec<Legacy>>(&text) {
-            self.recent = legacy
-                .into_iter()
-                .map(|e| RecentEntry {
-                    path: e.path,
-                    kind: RecentKind::File,
-                    label: e.format,
-                })
-                .take(12)
-                .collect();
+        if let Ok(legacy) = serde_json::from_str::<Vec<Legacy>>(text) {
+            return Some(
+                legacy
+                    .into_iter()
+                    .map(|e| ConnectionEntry {
+                        path: e.path,
+                        kind: RecentKind::File,
+                        label: e.format,
+                    })
+                    .collect(),
+            );
         }
+        None
     }
 
-    fn persist_recent(&self) {
-        let Some(path) = Self::recent_store_path() else {
+    fn persist_connections(&self) {
+        let Some(path) = Self::connections_store_path() else {
             return;
         };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let store = RecentStore {
+        let store = ConnectionStore {
             version: 1,
-            entries: self.recent.clone(),
+            entries: self.connections.clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&store) {
             let _ = std::fs::write(path, json);
         }
     }
 
-    pub fn touch_recent(&mut self, path: PathBuf, kind: RecentKind, label: impl Into<String>) {
-        self.recent.retain(|e| e.path != path);
-        self.recent.insert(
+    /// Remember a file in the sidebar connection list (no truncation).
+    pub fn touch_connection(&mut self, path: PathBuf, label: impl Into<String>) {
+        let label = label.into();
+        self.connections.retain(|e| e.path != path);
+        self.connections.insert(
             0,
-            RecentEntry {
+            ConnectionEntry {
                 path,
-                kind,
-                label: label.into(),
+                kind: RecentKind::File,
+                label,
             },
         );
-        self.recent.truncate(12);
-        self.persist_recent();
+        self.persist_connections();
+    }
+
+    /// Remove a saved connection. Does not close an open dataset by itself.
+    pub fn remove_connection(&mut self, path: &Path) -> bool {
+        let before = self.connections.len();
+        self.connections.retain(|e| e.path != path);
+        if self.connections.len() != before {
+            self.persist_connections();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Backward-compatible alias.
+    pub fn touch_recent(&mut self, path: PathBuf, _kind: RecentKind, label: impl Into<String>) {
+        self.touch_connection(path, label);
     }
 
     pub fn status(&self) -> &str {
@@ -229,8 +273,13 @@ impl AppSession {
         }
     }
 
-    pub fn recent(&self) -> &[RecentEntry] {
-        &self.recent
+    pub fn connections(&self) -> &[ConnectionEntry] {
+        &self.connections
+    }
+
+    /// Backward-compatible alias for [`Self::connections`].
+    pub fn recent(&self) -> &[ConnectionEntry] {
+        self.connections()
     }
 
     pub fn open_demo(&mut self) -> Result<DatasetId> {
@@ -242,16 +291,16 @@ impl AppSession {
     }
 
     /// Open a scientific file. Reuses an already-open path.
-    pub fn open_path_with_recent(&mut self, path: &Path, record_recent: bool) -> Result<DatasetId> {
+    pub fn open_path_with_recent(&mut self, path: &Path, record: bool) -> Result<DatasetId> {
         let canonical = path.to_path_buf();
         if let Some(existing) = self.find_open_by_path(&canonical) {
-            if record_recent {
+            if record {
                 let label = self
                     .datasets
                     .get(&existing)
                     .map(|d| d.dataset.format.to_string())
                     .unwrap_or_default();
-                self.touch_recent(canonical, RecentKind::File, label);
+                self.touch_connection(canonical, label);
             }
             self.status = format!(
                 "Already open {}",
@@ -269,12 +318,8 @@ impl AppSession {
             .with_context(|| format!("failed to open {}", path.display()))?;
         let id = dataset.id;
         info!(%id, name = %dataset.name, format = %dataset.format, "opened dataset");
-        if record_recent {
-            self.touch_recent(
-                dataset.source.clone(),
-                RecentKind::File,
-                dataset.format.to_string(),
-            );
+        if record {
+            self.touch_connection(dataset.source.clone(), dataset.format.to_string());
         }
         self.status = format!("Opened {} ({})", dataset.name, dataset.format);
         self.datasets.insert(id, OpenDataset { dataset, reader });

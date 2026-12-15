@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_core::{AppSession, RecentEntry};
+use app_core::AppSession;
 use data_core::{DataArray, DatasetId, DimSel, VariableMetadata};
 use data_processing::ArrayStats;
 use gpui_kit::component::{
@@ -12,7 +12,7 @@ use gpui_kit::component::{
     clipboard::Clipboard,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -90,6 +90,8 @@ impl ConsoleColors {
 pub struct StudioApp {
     session: AppSession,
     selected_dataset: Option<DatasetId>,
+    /// Selected sidebar connection path (saved even when the file is closed).
+    selected_connection_path: Option<PathBuf>,
     selected_variable: Option<String>,
     /// Open editor tabs (file / plot / compare).
     tabs: Vec<ContentTab>,
@@ -97,8 +99,6 @@ pub struct StudioApp {
     /// Expanded connection nodes in the sidebar tree.
     expanded_datasets: HashSet<DatasetId>,
     settings_open: bool,
-    path_dialog_open: bool,
-    path_input: Entity<InputState>,
     connection_filter: Entity<InputState>,
     plot_image: Option<Arc<RenderImage>>,
     plot_size: (u32, u32),
@@ -125,9 +125,6 @@ impl StudioApp {
         let mut session = AppSession::new();
         session.set_status(t("status.ready", locale));
 
-        let path_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("path.placeholder", locale))
-        });
         let connection_filter = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("connections.filter", locale))
         });
@@ -135,13 +132,12 @@ impl StudioApp {
         let mut app = Self {
             session,
             selected_dataset: None,
+            selected_connection_path: None,
             selected_variable: None,
             tabs: Vec::new(),
             active_tab: None,
             expanded_datasets: HashSet::new(),
             settings_open: false,
-            path_dialog_open: false,
-            path_input,
             connection_filter,
             plot_image: None,
             plot_size: (960, 640),
@@ -607,19 +603,44 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
-    fn open_recent(&mut self, entry: RecentEntry, window: &mut Window, cx: &mut Context<Self>) {
-        if entry.path.exists() {
-            self.open_path(&entry.path, cx);
-        } else {
+    /// Double-click / context Open: load the file if needed, then open its data tab.
+    fn open_connection_path(
+        &mut self,
+        path: &Path,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !path.exists() {
             self.error = format!(
                 "{}: {}",
-                t("error.recent_missing", self.locale),
-                entry.path.display()
+                t("error.connection_missing", self.locale),
+                path.display()
             )
             .into();
-            let _ = window;
             cx.notify();
+            return;
         }
+        self.selected_connection_path = Some(path.to_path_buf());
+        if let Some(id) = self.session.find_open_by_path(path) {
+            self.select_connection(id, cx);
+            self.open_file_tab(id, true, cx);
+            return;
+        }
+        self.open_path(path, cx);
+        if let Some(id) = self.session.find_open_by_path(path) {
+            self.open_file_tab(id, true, cx);
+        }
+    }
+
+    fn remove_connection_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(id) = self.session.find_open_by_path(path) {
+            let _ = self.session.close_dataset(id);
+        }
+        self.session.remove_connection(path);
+        if self.selected_connection_path.as_deref() == Some(path) {
+            self.selected_connection_path = None;
+        }
+        self.after_close(cx);
     }
 
     fn after_close(&mut self, cx: &mut Context<Self>) {
@@ -647,6 +668,11 @@ impl StudioApp {
         {
             let next = self.session.datasets().first().map(|d| d.id);
             self.selected_dataset = next;
+            if let Some(id) = next {
+                if let Some(d) = self.session.dataset(id) {
+                    self.selected_connection_path = Some(d.source.clone());
+                }
+            }
             self.selected_variable = next.and_then(|id| {
                 self.session
                     .dataset(id)
@@ -675,12 +701,26 @@ impl StudioApp {
 
     fn select_connection(&mut self, id: DatasetId, cx: &mut Context<Self>) {
         self.selected_dataset = Some(id);
+        if let Some(d) = self.session.dataset(id) {
+            self.selected_connection_path = Some(d.source.clone());
+        }
         self.expanded_datasets.insert(id);
         self.selected_variable = self
             .session
             .dataset(id)
             .and_then(|d| d.variables().first().map(|v| v.name.clone()));
         cx.notify();
+    }
+
+    fn select_saved_connection(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.selected_connection_path = Some(path.clone());
+        if let Some(id) = self.session.find_open_by_path(&path) {
+            self.select_connection(id, cx);
+        } else {
+            self.selected_dataset = None;
+            self.selected_variable = None;
+            cx.notify();
+        }
     }
 
     fn toggle_connection_expand(&mut self, id: DatasetId, cx: &mut Context<Self>) {
@@ -889,7 +929,7 @@ impl StudioApp {
         }
     }
 
-    fn open_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_file(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         // One "Open file" action: dialog allows multi-select (no separate Open many).
         let title = t("action.open", self.locale);
         match file_pick::pick_open_files(&title) {
@@ -898,7 +938,7 @@ impl StudioApp {
             PickOutcomeMulti::Unavailable(reason) => {
                 tracing::warn!(%reason, "file dialog unavailable");
                 self.error = t("error.dialog_unavailable", self.locale).into();
-                self.show_path_dialog(window, cx);
+                cx.notify();
             }
         }
     }
@@ -924,35 +964,10 @@ impl StudioApp {
         cx.notify();
     }
 
-    fn show_path_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.path_dialog_open = true;
-        self.path_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-        });
-        cx.notify();
-    }
-
-    fn open_path_from_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.path_input.read(cx).value().to_string();
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            self.error = t("error.empty_path", self.locale).into();
-            cx.notify();
-            return;
-        }
-        let path = PathBuf::from(trimmed);
-        self.path_dialog_open = false;
-        self.path_input.update(cx, |input, cx| {
-            input.set_value("", window, cx);
-        });
-        self.open_path(&path, cx);
-    }
-
     fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         match self.session.open_path(path) {
             Ok(id) => {
                 self.select_connection(id, cx);
-                self.path_dialog_open = false;
                 self.probe_text = t("plot.probe_hint", self.locale).into();
                 self.error = "".into();
                 self.session.set_status(format!(
@@ -1173,10 +1188,7 @@ impl Render for StudioApp {
         let language_pref = self.language_pref;
         let theme_pref = self.theme_pref;
         let settings_open = self.settings_open;
-        let path_dialog_open = self.path_dialog_open;
-        let path_input = self.path_input.clone();
         let empty = self.session.datasets().is_empty();
-        let recent: Vec<RecentEntry> = self.session.recent().to_vec();
         let tabs: Vec<(ContentTab, String)> = self
             .tabs
             .iter()
@@ -1185,6 +1197,7 @@ impl Render for StudioApp {
         let active_tab = self.active_tab;
 
         let selected_ds = self.selected_dataset;
+        let selected_path = self.selected_connection_path.clone();
         let selected_var = self.selected_variable.clone();
         let filter_q = self
             .connection_filter
@@ -1194,35 +1207,99 @@ impl Render for StudioApp {
             .to_ascii_lowercase();
         let connection_filter = self.connection_filter.clone();
         type ConnVar = (String, String, String);
-        type ConnNode = (DatasetId, String, String, bool, Vec<ConnVar>);
+        /// path, display name, format badge, open dataset id, expanded, vars
+        type ConnNode = (
+            PathBuf,
+            String,
+            String,
+            Option<DatasetId>,
+            bool,
+            Vec<ConnVar>,
+        );
         let connections: Vec<ConnNode> = self
             .session
-            .datasets()
-            .into_iter()
-            .filter(|d| {
+            .connections()
+            .iter()
+            .filter(|entry| {
+                let name = entry
+                    .path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let path_l = entry.path.display().to_string().to_ascii_lowercase();
+                let label_l = entry.label.to_ascii_lowercase();
                 filter_q.is_empty()
-                    || d.name.to_ascii_lowercase().contains(&filter_q)
-                    || d.format.to_string().to_ascii_lowercase().contains(&filter_q)
+                    || name.contains(&filter_q)
+                    || path_l.contains(&filter_q)
+                    || label_l.contains(&filter_q)
             })
-            .map(|d| {
-                let expanded = self.expanded_datasets.contains(&d.id);
-                let vars = if expanded {
-                    d.variables()
-                        .into_iter()
-                        .map(|v| {
+            .map(|entry| {
+                let open_id = self.session.find_open_by_path(&entry.path);
+                let (name, format) = if let Some(id) = open_id {
+                    self.session
+                        .dataset(id)
+                        .map(|d| (d.name.clone(), d.format.to_string()))
+                        .unwrap_or_else(|| {
                             (
-                                v.name.clone(),
-                                v.display_name().to_string(),
-                                format!("{:?} {}", v.shape, v.units.clone().unwrap_or_default()),
+                                entry
+                                    .path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| entry.path.display().to_string()),
+                                entry.label.clone(),
                             )
                         })
-                        .collect()
+                } else {
+                    (
+                        entry
+                            .path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| entry.path.display().to_string()),
+                        if entry.label.is_empty() {
+                            t("connections.file", self.locale).to_string()
+                        } else {
+                            entry.label.clone()
+                        },
+                    )
+                };
+                let expanded = open_id
+                    .map(|id| self.expanded_datasets.contains(&id))
+                    .unwrap_or(false);
+                let vars = if let Some(id) = open_id {
+                    if expanded {
+                        self.session
+                            .dataset(id)
+                            .map(|d| {
+                                d.variables()
+                                    .into_iter()
+                                    .map(|v| {
+                                        (
+                                            v.name.clone(),
+                                            v.display_name().to_string(),
+                                            format!(
+                                                "{:?} {}",
+                                                v.shape,
+                                                v.units.clone().unwrap_or_default()
+                                            ),
+                                        )
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    }
                 } else {
                     Vec::new()
                 };
-                (d.id, d.name.clone(), d.format.to_string(), expanded, vars)
+                (entry.path.clone(), name, format, open_id, expanded, vars)
             })
             .collect();
+        let connections_empty = connections.is_empty();
         let plot_image = self.plot_image.clone();
         let status = self.session.status().to_string();
         let error = self.error.clone();
@@ -1307,6 +1384,7 @@ impl Render for StudioApp {
                 &connections,
                 connection_filter,
                 selected_ds,
+                selected_path.as_deref(),
                 selected_var.as_deref(),
                 dataset_summary,
                 variable_meta.as_ref(),
@@ -1323,8 +1401,8 @@ impl Render for StudioApp {
                 error.clone(),
                 active_plot.as_ref(),
                 &dims,
-                &recent,
                 empty,
+                connections_empty,
                 cx,
             ))
             .child(status_bar(locale, &status, &error, &colors, cx))
@@ -1336,9 +1414,6 @@ impl Render for StudioApp {
                     &colors,
                     cx,
                 ))
-            })
-            .when(path_dialog_open, |el| {
-                el.child(path_overlay(locale, path_input, &colors, cx))
             })
     }
 }
@@ -1363,18 +1438,9 @@ fn chrome_bar(
         .child(
             Button::new("open")
                 .label(t("action.open", locale))
-                .icon(IconName::Plus)
-                .ghost()
-                .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
-        )
-        .child(
-            Button::new("open-path")
-                .label(t("action.path", locale))
                 .icon(IconName::FolderOpen)
                 .ghost()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.show_path_dialog(window, cx);
-                })),
+                .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
         )
         .when(!empty, |el| {
             el.child(
@@ -1405,9 +1471,17 @@ fn chrome_bar(
 fn workbench(
     locale: Locale,
     colors: &ConsoleColors,
-    connections: &[(DatasetId, String, String, bool, Vec<(String, String, String)>)],
+    connections: &[(
+        PathBuf,
+        String,
+        String,
+        Option<DatasetId>,
+        bool,
+        Vec<(String, String, String)>,
+    )],
     connection_filter: Entity<InputState>,
     selected_ds: Option<DatasetId>,
+    selected_path: Option<&Path>,
     selected_var: Option<&str>,
     dataset_summary: Option<(String, String, String, usize)>,
     variable_meta: Option<&VariableMetadata>,
@@ -1424,8 +1498,8 @@ fn workbench(
     error: SharedString,
     active_plot: Option<&plot_core::PlotDocument>,
     dims: &[(String, DimSel)],
-    recent: &[RecentEntry],
     empty_session: bool,
+    connections_empty: bool,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let active = active_tab.and_then(|i| tabs.get(i).map(|(tab, _)| tab.clone()));
@@ -1456,8 +1530,9 @@ fn workbench(
             connections,
             connection_filter,
             selected_ds,
+            selected_path,
             selected_var,
-            empty_session,
+            connections_empty,
             cx,
         ))
         .child(
@@ -1530,7 +1605,7 @@ fn workbench(
                         cx,
                     )
                     .into_any_element(),
-                    None if empty_session => home_pane(locale, recent, colors, cx).into_any_element(),
+                    None if empty_session => home_pane(locale, colors, cx).into_any_element(),
                     None => editor_empty(locale, colors).into_any_element(),
                 }),
         )
@@ -1550,13 +1625,23 @@ fn workbench(
 fn catalog_rail(
     locale: Locale,
     colors: &ConsoleColors,
-    connections: &[(DatasetId, String, String, bool, Vec<(String, String, String)>)],
+    connections: &[(
+        PathBuf,
+        String,
+        String,
+        Option<DatasetId>,
+        bool,
+        Vec<(String, String, String)>,
+    )],
     connection_filter: Entity<InputState>,
     selected_ds: Option<DatasetId>,
+    selected_path: Option<&Path>,
     selected_var: Option<&str>,
-    empty_session: bool,
+    connections_empty: bool,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let app = cx.entity();
+    let has_selection = selected_path.is_some();
     div()
         .flex()
         .flex_col()
@@ -1589,15 +1674,15 @@ fn catalog_rail(
                         .tooltip(t("action.open", locale))
                         .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
                 )
-                .when(selected_ds.is_some(), |el| {
+                .when(has_selection, |el| {
                     el.child(
                         Button::new("rail-remove")
                             .icon(IconName::Delete)
                             .ghost()
-                            .tooltip(t("action.close_file", locale))
+                            .tooltip(t("action.remove_connection", locale))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(id) = this.selected_dataset {
-                                    this.close_dataset_id(id, cx);
+                                if let Some(path) = this.selected_connection_path.clone() {
+                                    this.remove_connection_path(&path, cx);
                                 }
                             })),
                     )
@@ -1611,7 +1696,7 @@ fn catalog_rail(
                 .border_color(cx.theme().border)
                 .child(Input::new(&connection_filter).w_full()),
         )
-        .when(empty_session, |el| {
+        .when(connections_empty, |el| {
             el.child(
                 Label::new(t("connections.empty", locale))
                     .text_sm()
@@ -1629,125 +1714,207 @@ fn catalog_rail(
                 .p_1()
                 .gap_0p5()
                 .overflow_hidden()
-                .children(connections.iter().flat_map(|(id, name, format, expanded, vars)| {
-                    let id = *id;
-                    let expanded = *expanded;
-                    let selected = selected_ds == Some(id);
-                    let mut rows = Vec::new();
-                    rows.push(
-                        div()
-                            .id(ElementId::Name(format!("ds-{id}").into()))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .px_1()
-                            .py_1()
-                            .rounded_md()
-                            .when(selected, |el| {
-                                el.bg(ConsoleColors::to_rgb(colors.accent_soft))
-                            })
-                            .hover(|el| {
-                                el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.55))
-                            })
-                            .child(
-                                div()
-                                    .id(ElementId::Name(format!("ds-expand-{id}").into()))
-                                    .cursor_pointer()
-                                    .p_0p5()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.toggle_connection_expand(id, cx);
-                                    }))
-                                    .child(if expanded {
-                                        IconName::ChevronDown
-                                    } else {
-                                        IconName::ChevronRight
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id(ElementId::Name(format!("ds-select-{id}").into()))
-                                    .flex()
-                                    .flex_row()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                                        this.select_connection(id, cx);
-                                        if event.click_count() == 2 {
-                                            this.open_file_tab(id, true, cx);
-                                        }
-                                    }))
-                                    .child(IconName::FolderClosed)
-                                    .child(
-                                        Label::new(name.clone())
-                                            .text_sm()
-                                            .font_semibold(),
-                                    )
-                                    .child(div().flex_1())
-                                    .child(format_pill(format.clone(), colors)),
-                            )
-                            .child(
-                                Button::new(format!("close-ds-{id}"))
-                                    .icon(IconName::Close)
-                                    .ghost()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.close_dataset_id(id, cx);
-                                    })),
-                            )
-                            .into_any_element(),
-                    );
-                    if expanded {
-                        for (vname, long, shape) in vars {
-                            let selected_v = selected_var == Some(vname.as_str());
-                            let name_owned = vname.clone();
-                            let long = long.clone();
-                            let shape = shape.clone();
-                            let vname = vname.clone();
-                            rows.push(
-                                div()
-                                    .id(ElementId::Name(
-                                        format!("var-{id}-{vname}").into(),
-                                    ))
-                                    .ml_4()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .when(selected_v, |el| {
-                                        el.bg(ConsoleColors::to_rgb(colors.accent_soft))
-                                            .border_l_2()
-                                            .border_color(colors.accent_rgb())
-                                    })
-                                    .hover(|el| {
-                                        el.bg(
-                                            ConsoleColors::to_rgb(colors.accent_soft).opacity(0.45),
+                .children(connections.iter().flat_map(
+                    |(path, name, format, open_id, expanded, vars)| {
+                        let path = path.clone();
+                        let open_id = *open_id;
+                        let expanded = *expanded;
+                        let is_open = open_id.is_some();
+                        let selected = selected_path == Some(path.as_path())
+                            || open_id.is_some_and(|id| selected_ds == Some(id));
+                        let row_key = path.display().to_string();
+                        let mut rows = Vec::new();
+                        rows.push(
+                            div()
+                                .id(ElementId::Name(format!("conn-{row_key}").into()))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .px_1()
+                                .py_1()
+                                .rounded_md()
+                                .when(selected, |el| {
+                                    el.bg(ConsoleColors::to_rgb(colors.accent_soft))
+                                })
+                                .hover(|el| {
+                                    el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.55))
+                                })
+                                .context_menu({
+                                    let app = app.clone();
+                                    let path = path.clone();
+                                    let open_label = t("action.open_connection", locale);
+                                    let close_label = t("action.close_file", locale);
+                                    let remove_label = t("action.remove_connection", locale);
+                                    move |menu, _, _| {
+                                        menu.item(
+                                            PopupMenuItem::new(open_label.clone()).on_click({
+                                                let app = app.clone();
+                                                let path = path.clone();
+                                                move |_, window, cx| {
+                                                    app.update(cx, |this, cx| {
+                                                        this.open_connection_path(
+                                                            &path, window, cx,
+                                                        );
+                                                    });
+                                                }
+                                            }),
                                         )
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                                        this.selected_dataset = Some(id);
-                                        this.selected_variable = Some(name_owned.clone());
-                                        if event.click_count() == 2 {
-                                            this.open_file_tab(id, true, cx);
+                                        .item(
+                                            PopupMenuItem::new(close_label.clone())
+                                                .disabled(!is_open)
+                                                .on_click({
+                                                    let app = app.clone();
+                                                    move |_, _, cx| {
+                                                        if let Some(id) = open_id {
+                                                            app.update(cx, |this, cx| {
+                                                                this.close_dataset_id(id, cx);
+                                                            });
+                                                        }
+                                                    }
+                                                }),
+                                        )
+                                        .separator()
+                                        .item(
+                                            PopupMenuItem::new(remove_label.clone())
+                                                .danger()
+                                                .on_click({
+                                                    let app = app.clone();
+                                                    let path = path.clone();
+                                                    move |_, _, cx| {
+                                                        app.update(cx, |this, cx| {
+                                                            this.remove_connection_path(
+                                                                &path, cx,
+                                                            );
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                    }
+                                })
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(
+                                            format!("conn-expand-{row_key}").into(),
+                                        ))
+                                        .cursor_pointer()
+                                        .p_0p5()
+                                        .opacity(if is_open { 1. } else { 0.35 })
+                                        .on_click(cx.listener({
+                                            let open_id = open_id;
+                                            move |this, _, _, cx| {
+                                                if let Some(id) = open_id {
+                                                    this.toggle_connection_expand(id, cx);
+                                                }
+                                            }
+                                        }))
+                                        .child(if expanded {
+                                            IconName::ChevronDown
                                         } else {
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .child(Label::new(long).text_sm())
-                                    .child(
-                                        Label::new(format!("{vname}  {shape}"))
-                                            .text_xs()
-                                            .font_family(SharedString::from("monospace"))
-                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
-                                    )
-                                    .into_any_element(),
-                            );
+                                            IconName::ChevronRight
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id(ElementId::Name(
+                                            format!("conn-select-{row_key}").into(),
+                                        ))
+                                        .flex()
+                                        .flex_row()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_1()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener({
+                                            let path = path.clone();
+                                            move |this, event: &ClickEvent, window, cx| {
+                                                this.select_saved_connection(path.clone(), cx);
+                                                if event.click_count() == 2 {
+                                                    this.open_connection_path(
+                                                        &path, window, cx,
+                                                    );
+                                                }
+                                            }
+                                        }))
+                                        .child(if is_open {
+                                            IconName::FolderOpen
+                                        } else {
+                                            IconName::FolderClosed
+                                        })
+                                        .child(
+                                            Label::new(name.clone())
+                                                .text_sm()
+                                                .font_semibold()
+                                                .text_color(if is_open {
+                                                    ConsoleColors::to_rgb(colors.ink)
+                                                } else {
+                                                    ConsoleColors::to_rgb(colors.muted)
+                                                }),
+                                        )
+                                        .child(div().flex_1())
+                                        .child(format_pill(format.clone(), colors)),
+                                )
+                                .into_any_element(),
+                        );
+                        if expanded {
+                            if let Some(id) = open_id {
+                                for (vname, long, shape) in vars {
+                                    let selected_v = selected_var == Some(vname.as_str());
+                                    let name_owned = vname.clone();
+                                    let long = long.clone();
+                                    let shape = shape.clone();
+                                    let vname = vname.clone();
+                                    rows.push(
+                                        div()
+                                            .id(ElementId::Name(
+                                                format!("var-{id}-{vname}").into(),
+                                            ))
+                                            .ml_4()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .when(selected_v, |el| {
+                                                el.bg(ConsoleColors::to_rgb(colors.accent_soft))
+                                                    .border_l_2()
+                                                    .border_color(colors.accent_rgb())
+                                            })
+                                            .hover(|el| {
+                                                el.bg(
+                                                    ConsoleColors::to_rgb(colors.accent_soft)
+                                                        .opacity(0.45),
+                                                )
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(
+                                                move |this, event: &ClickEvent, _, cx| {
+                                                    this.selected_dataset = Some(id);
+                                                    this.selected_variable =
+                                                        Some(name_owned.clone());
+                                                    if event.click_count() == 2 {
+                                                        this.open_file_tab(id, true, cx);
+                                                    } else {
+                                                        cx.notify();
+                                                    }
+                                                },
+                                            ))
+                                            .child(Label::new(long).text_sm())
+                                            .child(
+                                                Label::new(format!("{vname}  {shape}"))
+                                                    .text_xs()
+                                                    .font_family(SharedString::from("monospace"))
+                                                    .text_color(ConsoleColors::to_rgb(
+                                                        colors.muted,
+                                                    )),
+                                            )
+                                            .into_any_element(),
+                                    );
+                                }
+                            }
                         }
-                    }
-                    rows
-                })),
+                        rows
+                    },
+                )),
         )
 }
 
@@ -1862,11 +2029,9 @@ fn content_tab_bar(
 
 fn home_pane(
     locale: Locale,
-    recent: &[RecentEntry],
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let has_recent = !recent.is_empty();
     div()
         .flex()
         .flex_col()
@@ -1954,79 +2119,6 @@ fn home_pane(
                     Label::new(t("drop.hint", locale))
                         .text_sm()
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            Label::new(t("recent.title", locale))
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                        .when(has_recent, |el| {
-                            el.children(recent.iter().take(8).enumerate().map(|(i, entry)| {
-                                let entry = entry.clone();
-                                let name = entry
-                                    .path
-                                    .file_name()
-                                    .and_then(|s| s.to_str())
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| entry.path.display().to_string());
-                                let kind_label = if entry.label.is_empty() {
-                                    t("recent.file", locale).to_string()
-                                } else {
-                                    entry.label.clone()
-                                };
-                                let path_display = entry.path.display().to_string();
-                                div()
-                                    .id(ElementId::Name(format!("recent-{i}").into()))
-                                    .w_full()
-                                    .px_2()
-                                    .py_2()
-                                    .rounded_md()
-                                    .hover(|el| {
-                                        el.bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.7))
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_recent(entry.clone(), window, cx);
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(
-                                                Label::new(name)
-                                                    .text_sm()
-                                                    .font_semibold()
-                                                    .text_color(ConsoleColors::to_rgb(colors.ink)),
-                                            )
-                                            .child(
-                                                Label::new(kind_label)
-                                                    .text_xs()
-                                                    .text_color(colors.accent_rgb()),
-                                            ),
-                                    )
-                                    .child(
-                                        Label::new(path_display)
-                                            .text_xs()
-                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
-                                    )
-                            }))
-                        })
-                        .when(!has_recent, |el| {
-                            el.child(
-                                Label::new(t("recent.empty", locale))
-                                    .text_sm()
-                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
-                            )
-                        }),
                 ),
         )
 }
@@ -3075,92 +3167,6 @@ fn status_bar(
                 .text_xs()
                 .font_family(SharedString::from("monospace"))
                 .text_color(ConsoleColors::to_rgb(colors.muted)),
-        )
-}
-
-fn path_overlay(
-    locale: Locale,
-    path_input: Entity<InputState>,
-    colors: &ConsoleColors,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(hsla(0., 0., 0., 0.5))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| {
-                this.path_dialog_open = false;
-                cx.notify();
-            }),
-        )
-        .child(
-            div()
-                .w(px(520.))
-                .flex()
-                .flex_col()
-                .gap_3()
-                .p_5()
-                .rounded_xl()
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(ConsoleColors::to_rgb(colors.panel))
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(
-                            Label::new(t("path.title", locale))
-                                .font_semibold()
-                                .text_lg(),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("path-close")
-                                .label(t("action.close", locale))
-                                .ghost()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.path_dialog_open = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(
-                    Label::new(t("path.hint", locale))
-                        .text_sm()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(Input::new(&path_input).w_full())
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            Button::new("path-cancel")
-                                .label(t("action.close", locale))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.path_dialog_open = false;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("path-open")
-                                .label(t("action.open_path", locale))
-                                .primary()
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_path_from_dialog(window, cx);
-                                })),
-                        ),
-                ),
         )
 }
 
