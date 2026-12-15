@@ -119,7 +119,7 @@ fn en(key: &str) -> &str {
         "menu.view" => "Plot",
         "panel.catalog" => "Catalog",
         "panel.connections" => "Connections",
-        "connections.empty" => "No connections yet — use Open file in the toolbar.",
+        "connections.empty" => "No connections yet — use Open files in the toolbar.",
         "connections.filter" => "Filter connections…",
         "connections.file" => "File",
         "home.toolbar_hint" => "Open files from the toolbar. Double-click or right-click Open in the sidebar to load a connection; Close file keeps it in the list, Remove deletes the saved entry.",

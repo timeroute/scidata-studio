@@ -86,7 +86,7 @@ On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. Fi
 
 At launch the shell already shows toolbar, sidebar, and content (version / about). Typical flow:
 
-1. Use the toolbar **Open file**, or drag a `.nc` / `.h5` / `.grib2` onto the window — opened paths stay in the sidebar connection list
+1. Use the toolbar **Open files**, or drag a `.nc` / `.h5` / `.grib2` onto the window — opened paths stay in the sidebar connection list
 2. Double-click or right-click **Open** on a connection to load it and open a **Data** tab; right-click **Close file** unloads data but keeps the entry; **Remove** deletes the saved connection
 3. Click **Heatmap** / **Line** to open a new **Plot** tab; use **Compare** to switch plots across files
 4. Step time with **◀ Time / Time ▶** when a plot exists
