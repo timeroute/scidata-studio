@@ -11,8 +11,9 @@ on:
         default: "v0.1.0"
 
 concurrency:
-  group: release-${{ github.workflow }}-${{ github.ref }}-${{ inputs.tag || github.ref }}
-  cancel-in-progress: false
+  # Include run attempt/sha so a stuck prior tag build cannot queue-block a retry.
+  group: release-${{ github.workflow }}-${{ github.sha }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
