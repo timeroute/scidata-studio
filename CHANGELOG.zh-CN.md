@@ -15,12 +15,16 @@
 
 ### 新增
 
+- 通过 `.github/workflows/release.yml` 发布多平台安装包：
+  - Linux：**`.deb` / `.rpm`**，覆盖 **x86_64（amd64）** 与 **aarch64（arm64）**
+  - macOS：Apple Silicon / Intel 的 `.tar.gz`
+  - Windows：x86_64 / ARM64 的 `.zip`
 - `docs/` 下的 GitHub Pages 官网（中/英）与产品截图
 - `scidata-bench-metrics` 发布版基准工具，以及公开的 CPU / RSS 亮点
 - 科学控制台界面：品牌空态、青绿仪器色板、目录 / 查看 / 可视化流程
 - 设置对话框（语言、主题、版本）；打开 → 查看 → 按需绘图的渐进流程
 - 可选 Cargo feature：`netcdf` / `hdf5`（默认开启）；Demo 与 GRIB 始终可用
-- Windows / macOS 本地编译说明，以及 GitHub Actions CI（`ubuntu` / `macos` / `windows`，仅编译，暂不打版本）
+- Windows / macOS 本地编译说明，以及 GitHub Actions CI（`ubuntu` / `macos` / `windows`）
 - 项目文档双语化：默认英文的 `README.md` / `CHANGELOG.md`，并提供中文对照版本
 - 支持拖放导入文件；系统选择器不可用时可拖入文件
 - 打开/保存走 `rfd`（系统原生 / xdg-desktop-portal）；`scripts/env.sh` 可在虚拟机上补会话 D-Bus

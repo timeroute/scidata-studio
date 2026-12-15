@@ -60,6 +60,34 @@
 cargo run -p scidata-studio --release --bin scidata-bench-metrics -- tests/data/wrfout_demo.nc
 ```
 
+## 下载安装
+
+预编译安装包发布在 [GitHub Releases](https://github.com/timeroute/scidata-studio/releases)（自 **v0.1.0** 起）：
+
+| 平台 | 架构 | 包格式 |
+| --- | --- | --- |
+| Linux | x86_64（`amd64`）、aarch64（`arm64`） | `.deb` 与 `.rpm` |
+| macOS | Apple Silicon（`aarch64`）、Intel（`x86_64`） | `.tar.gz` |
+| Windows | x86_64、ARM64 | `.zip` |
+
+Linux 示例：
+
+```bash
+# Debian / Ubuntu（x86_64）
+sudo apt install ./scidata-studio_*_amd64.deb
+
+# Debian / Ubuntu（ARM64）
+sudo apt install ./scidata-studio_*_arm64.deb
+
+# Fedora / RHEL 系（x86_64）
+sudo dnf install ./scidata-studio-*-1.x86_64.rpm
+
+# Fedora / RHEL 系（ARM64）
+sudo dnf install ./scidata-studio-*-1.aarch64.rpm
+```
+
+安装后执行 `scidata-studio`。包会依赖系统 NetCDF/HDF5 以及 Vulkan ICD（如 `mesa-vulkan-drivers`）。
+
 ## 依赖
 
 ### Rust
@@ -115,7 +143,7 @@ $env:PATH = "$env:HDF5_DIR\bin;$env:PATH"
 cargo build -p scidata-studio --release
 ```
 
-GitHub Actions 会在推送到 `main` 时自动编译 Linux / macOS / Windows（仅编译，暂不打版本发布）。见 `.github/workflows/ci.yml`。
+GitHub Actions 会在推送到 `main` 时编译 Linux / macOS / Windows（见 `.github/workflows/ci.yml`）。打 tag 后由 `.github/workflows/release.yml` 生成各平台安装包。
 
 ## 运行
 
@@ -183,7 +211,7 @@ cargo test -p data-core -p data-processing -p plot-core
 
 - Dock 多面板布局持久化与多图联动
 - wgpu GPU 加速热力图
-- Windows / macOS 安装包与更多真实 GRIB 网格语义
+- 更多真实 GRIB 网格语义；签名的 macOS / Windows 安装包
 
 ## 更新日志
 

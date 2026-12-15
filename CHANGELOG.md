@@ -15,12 +15,16 @@ First public GitHub release of the current workbench.
 
 ### Added
 
+- Multi-platform release packages via `.github/workflows/release.yml`:
+  - Linux **`.deb` / `.rpm`** for **x86_64 (amd64)** and **aarch64 (arm64)**
+  - macOS `.tar.gz` for Apple Silicon and Intel
+  - Windows `.zip` for x86_64 and ARM64
 - GitHub Pages site under `docs/` (EN/中文) with product gallery
 - `scidata-bench-metrics` release harness and published CPU/RSS highlights
 - Scientific console UI: branded empty hero, teal instrument palette, Catalog / Inspect / Visualize workflow
 - Settings dialog (language, theme, version); progressive open → inspect → plot-on-demand flow
 - Optional `netcdf` / `hdf5` Cargo features (default on); Demo + GRIB always available
-- Windows / macOS local build notes and GitHub Actions CI (`ubuntu` / `macos` / `windows`, compile only — no versioned releases yet)
+- Windows / macOS local build notes and GitHub Actions CI (`ubuntu` / `macos` / `windows`)
 - Bilingual project docs: English-default `README.md` / `CHANGELOG.md` with Chinese counterparts
 - File drag-and-drop import when the system picker is unavailable
 - Open/save via `rfd` (OS native / xdg-desktop-portal); `scripts/env.sh` can start a session D-Bus for portal on VMs

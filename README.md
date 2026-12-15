@@ -60,6 +60,34 @@ English UI shots below. For the Chinese interface, see [README.zh-CN.md](README.
 cargo run -p scidata-studio --release --bin scidata-bench-metrics -- tests/data/wrfout_demo.nc
 ```
 
+## Download
+
+Prebuilt packages are attached to [GitHub Releases](https://github.com/timeroute/scidata-studio/releases) (starting with **v0.1.0**):
+
+| Platform | Architectures | Package |
+| --- | --- | --- |
+| Linux | x86_64 (`amd64`), aarch64 (`arm64`) | `.deb` and `.rpm` |
+| macOS | Apple Silicon (`aarch64`), Intel (`x86_64`) | `.tar.gz` |
+| Windows | x86_64, ARM64 | `.zip` |
+
+Linux examples:
+
+```bash
+# Debian / Ubuntu (x86_64)
+sudo apt install ./scidata-studio_*_amd64.deb
+
+# Debian / Ubuntu (ARM64)
+sudo apt install ./scidata-studio_*_arm64.deb
+
+# Fedora / RHEL-like (x86_64)
+sudo dnf install ./scidata-studio-*-1.x86_64.rpm
+
+# Fedora / RHEL-like (ARM64)
+sudo dnf install ./scidata-studio-*-1.aarch64.rpm
+```
+
+Then launch with `scidata-studio`. Packages depend on system NetCDF/HDF5 and a Vulkan ICD (e.g. `mesa-vulkan-drivers`).
+
 ## Dependencies
 
 ### Rust
@@ -115,7 +143,7 @@ $env:PATH = "$env:HDF5_DIR\bin;$env:PATH"
 cargo build -p scidata-studio --release
 ```
 
-GitHub Actions builds Linux / macOS / Windows on every push to `main` (compile only; no versioned releases yet). See `.github/workflows/ci.yml`.
+GitHub Actions builds Linux / macOS / Windows on every push to `main` (see `.github/workflows/ci.yml`). Tagged releases package installers via `.github/workflows/release.yml`.
 
 ## Run
 
@@ -183,7 +211,7 @@ cargo test -p data-core -p data-processing -p plot-core
 
 - Persistent multi-panel dock layout and linked multi-plot views
 - wgpu-accelerated heatmaps
-- Windows / macOS installers and richer GRIB grid semantics
+- Richer GRIB grid semantics; signed macOS / Windows installers
 
 ## Changelog
 
