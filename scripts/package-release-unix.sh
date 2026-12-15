@@ -93,43 +93,46 @@ sed -e "s|__VERSION__|${VERSION}|g" packaging/macos/Info.plist.tpl \
   > "${APP}/Contents/Info.plist"
 
 # Bundle non-system dylibs into Frameworks/ and rewrite install names.
-# Avoid depending on Homebrew's dylibbundler (often unavailable / stuck on Intel CI).
+# Compatible with macOS /bin/bash 3.2 (no associative arrays).
 bundle_macos_dylibs() {
   local bin="$1"
   local fw="$2"
-  local -a queue=("$bin")
-  local -A seen=()
-  local dep base dest
+  local seen_file queue_file cur dep base dest
+  seen_file="$(mktemp)"
+  queue_file="$(mktemp)"
+  printf '%s\n' "$bin" > "$queue_file"
 
-  while ((${#queue[@]})); do
-    local cur="${queue[0]}"
-    queue=("${queue[@]:1}")
-    while IFS= read -r dep; do
+  while [[ -s "$queue_file" ]]; do
+    cur="$(head -n 1 "$queue_file")"
+    tail -n +2 "$queue_file" > "${queue_file}.rest"
+    mv "${queue_file}.rest" "$queue_file"
+
+    otool -L "$cur" 2>/dev/null | awk 'NR>1 {print $1}' | while IFS= read -r dep; do
       [[ -z "$dep" || "$dep" != /* ]] && continue
       case "$dep" in
         /System/*|/usr/lib/*) continue ;;
       esac
-      [[ -n "${seen[$dep]:-}" ]] && continue
-      seen[$dep]=1
       [[ -f "$dep" ]] || continue
       base="$(basename "$dep")"
       dest="${fw}/${base}"
-      if [[ ! -f "$dest" ]]; then
-        cp -L "$dep" "$dest"
-        chmod u+w "$dest" || true
+      if ! grep -Fxq -- "$dep" "$seen_file" 2>/dev/null; then
+        echo "$dep" >> "$seen_file"
+        if [[ ! -f "$dest" ]]; then
+          cp -L "$dep" "$dest"
+          chmod u+w "$dest" || true
+        fi
+        echo "$dest" >> "$queue_file"
       fi
       install_name_tool -change "$dep" "@executable_path/../Frameworks/${base}" "$cur" 2>/dev/null || true
-      queue+=("$dest")
-    done < <(otool -L "$cur" | awk 'NR>1 {print $1}')
+    done
   done
 
-  # Ensure each bundled dylib reports its own id under @executable_path.
-  shopt -s nullglob
-  for dest in "$fw"/*.dylib "$fw"/*.so; do
-    [[ -e "$dest" ]] || continue
+  # Rewrite ids / inner references for every bundled library.
+  # Avoid nullglob/arrays for bash 3.2 portability.
+  find "$fw" -type f \( -name '*.dylib' -o -name '*.so' \) 2>/dev/null | while IFS= read -r dest; do
     base="$(basename "$dest")"
     install_name_tool -id "@executable_path/../Frameworks/${base}" "$dest" 2>/dev/null || true
-    while IFS= read -r dep; do
+    otool -L "$dest" 2>/dev/null | awk 'NR>1 {print $1}' | while IFS= read -r dep; do
       [[ -z "$dep" || "$dep" != /* ]] && continue
       case "$dep" in
         /System/*|/usr/lib/*) continue ;;
@@ -138,9 +141,10 @@ bundle_macos_dylibs() {
       if [[ -f "${fw}/${base}" ]]; then
         install_name_tool -change "$dep" "@executable_path/../Frameworks/${base}" "$dest" 2>/dev/null || true
       fi
-    done < <(otool -L "$dest" | awk 'NR>1 {print $1}')
+    done
   done
-  shopt -u nullglob
+
+  rm -f "$seen_file" "$queue_file" "${queue_file}.rest"
 }
 
 bundle_macos_dylibs "${MACOS_DIR}/scidata-studio" "$FRAMEWORKS_DIR"
