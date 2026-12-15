@@ -22,6 +22,7 @@
         <a class="brand" href="./">SciData Studio <span>工作台</span></a>
         <div class="nav-links">
           <a href="#workflow">工作流</a>
+          <a href="#performance">性能</a>
           <a href="#gallery">截图</a>
           <a href="#get-started">开始使用</a>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
@@ -83,6 +84,39 @@
           <span class="pill">English / 简体中文</span>
           <span class="pill">日间 / 夜间</span>
         </div>
+      </section>
+
+      <section id="performance">
+        <div class="section-head">
+          <h2>CPU 路径也很轻</h2>
+          <p>
+            v0.0.1 release 构建，Linux（lavapipe）。样例
+            <code>wrfout_demo.nc</code>，T2 切片 40×48。
+          </p>
+        </div>
+        <div class="metrics" aria-label="性能亮点">
+          <div class="metric">
+            <p class="value">~5 ms</p>
+            <p class="label">打开样例 NetCDF</p>
+          </div>
+          <div class="metric">
+            <p class="value">~58 ms</p>
+            <p class="label">热力图 960×640</p>
+          </div>
+          <div class="metric">
+            <p class="value">~19 MB</p>
+            <p class="label">无界面峰值 RSS</p>
+          </div>
+          <div class="metric">
+            <p class="value">~186 MB</p>
+            <p class="label">GUI 打开图后 RSS</p>
+          </div>
+        </div>
+        <p class="metrics-note">
+          复现：
+          <code>cargo run -p scidata-studio --release --bin scidata-bench-metrics</code>。
+          详见 <a href="../metrics.md">docs/metrics.md</a>。
+        </p>
       </section>
 
       <section id="gallery">

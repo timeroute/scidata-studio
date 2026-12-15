@@ -338,6 +338,36 @@ section {
   margin-top: 1rem;
 }
 
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem 1.25rem;
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.metric .value {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.45rem, 2.4vw, 1.9rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.metric .label {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.metrics-note {
+  margin: 1rem 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
 .pill {
   padding: 0.45rem 0.75rem;
   border-radius: 999px;
@@ -414,8 +444,9 @@ section {
 @media (max-width: 880px) {
   .steps,
   .shot-grid,
-  .themes {
-    grid-template-columns: 1fr;
+  .themes,
+  .metrics {
+    grid-template-columns: 1fr 1fr;
   }
 
   .nav-links a:not(.lang-switch a) {

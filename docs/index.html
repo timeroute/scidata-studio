@@ -22,6 +22,7 @@
         <a class="brand" href="./">SciData Studio <span>Workbench</span></a>
         <div class="nav-links">
           <a href="#workflow">Workflow</a>
+          <a href="#performance">Performance</a>
           <a href="#gallery">Gallery</a>
           <a href="#get-started">Get started</a>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
@@ -86,6 +87,39 @@
           <span class="pill">English / 简体中文</span>
           <span class="pill">Light / Dark</span>
         </div>
+      </section>
+
+      <section id="performance">
+        <div class="section-head">
+          <h2>Lean on the CPU path</h2>
+          <p>
+            v0.0.1 release build on Linux (lavapipe). Sample file
+            <code>wrfout_demo.nc</code>, T2 slice 40×48.
+          </p>
+        </div>
+        <div class="metrics" aria-label="Performance highlights">
+          <div class="metric">
+            <p class="value">~5 ms</p>
+            <p class="label">Open sample NetCDF</p>
+          </div>
+          <div class="metric">
+            <p class="value">~58 ms</p>
+            <p class="label">Heatmap 960×640</p>
+          </div>
+          <div class="metric">
+            <p class="value">~19 MB</p>
+            <p class="label">Headless peak RSS</p>
+          </div>
+          <div class="metric">
+            <p class="value">~186 MB</p>
+            <p class="label">GUI RSS with plot</p>
+          </div>
+        </div>
+        <p class="metrics-note">
+          Reproduce with
+          <code>cargo run -p scidata-studio --release --bin scidata-bench-metrics</code>.
+          Details in <a href="./metrics.md">docs/metrics.md</a>.
+        </p>
       </section>
 
       <section id="gallery">

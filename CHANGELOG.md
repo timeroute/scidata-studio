@@ -9,8 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-12-15
+
+First public GitHub release of the current workbench.
+
 ### Added
 
+- GitHub Pages site under `docs/` (EN/中文) with product gallery
+- `scidata-bench-metrics` release harness and published CPU/RSS highlights
 - Scientific console UI: branded empty hero, teal instrument palette, Catalog / Inspect / Visualize workflow
 - Settings dialog (language, theme, version); progressive open → inspect → plot-on-demand flow
 - Optional `netcdf` / `hdf5` Cargo features (default on); Demo + GRIB always available

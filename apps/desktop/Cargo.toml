@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "scidata-gen-sample"
 path = "src/bin/gen_sample.rs"
 
+[[bin]]
+name = "scidata-bench-metrics"
+path = "src/bin/bench_metrics.rs"
+
 [dependencies]
 anyhow.workspace = true
 app-core.workspace = true

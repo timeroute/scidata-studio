@@ -9,8 +9,14 @@
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-12-15
+
+当前工作台的首个公开 GitHub Release。
+
 ### 新增
 
+- `docs/` 下的 GitHub Pages 官网（中/英）与产品截图
+- `scidata-bench-metrics` 发布版基准工具，以及公开的 CPU / RSS 亮点
 - 科学控制台界面：品牌空态、青绿仪器色板、目录 / 查看 / 可视化流程
 - 设置对话框（语言、主题、版本）；打开 → 查看 → 按需绘图的渐进流程
 - 可选 Cargo feature：`netcdf` / `hdf5`（默认开启）；Demo 与 GRIB 始终可用
