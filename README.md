@@ -1,6 +1,6 @@
 # SciData Studio
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Website](https://timeroute.github.io/scidata-studio/)
 
 Cross-platform desktop app for scientific data analysis and visualization. Built for weather and earth-science workflows: **NetCDF / HDF5 / GRIB** I/O, multidimensional slicing, and a standalone plot engine (1-D line charts and 2-D heatmaps).
 
@@ -130,10 +130,20 @@ cargo run -p scidata-studio --bin scidata-gen-sample
 # writes tests/data/wrfout_demo.nc
 ```
 
+## Website
+
+Static site in [`docs/`](docs/) (English + [中文](docs/zh/)), intended for **GitHub Pages**:
+
+- After the first push, open the repo **Settings → Pages**
+- Build and deployment: **GitHub Actions** (workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml))
+- Site URL: https://timeroute.github.io/scidata-studio/  
+  Chinese: https://timeroute.github.io/scidata-studio/zh/
+
 ## Layout
 
 ```text
 apps/desktop          # GPUI Kit desktop app
+docs/                 # GitHub Pages site + screenshots
 crates/
   app-core            # session, open-file, plot documents
   data-core           # Dataset / Variable / Slice models

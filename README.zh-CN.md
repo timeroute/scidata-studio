@@ -1,6 +1,6 @@
 # SciData Studio
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [官网](https://timeroute.github.io/scidata-studio/zh/)
 
 跨平台科学数据分析与可视化桌面软件。面向气象与地球科学场景，聚焦 **NetCDF / HDF5 / GRIB** 读取、多维切片，以及独立的科学绘图引擎（一维曲线、二维色彩图）。
 
@@ -130,10 +130,20 @@ cargo run -p scidata-studio --bin scidata-gen-sample
 # 写出 tests/data/wrfout_demo.nc
 ```
 
+## 官网
+
+静态站在 [`docs/`](docs/)（[English](docs/) + [中文](docs/zh/)），用于 **GitHub Pages** 托管：
+
+- 首次推送后打开仓库 **Settings → Pages**
+- 构建与部署选 **GitHub Actions**（工作流 [`.github/workflows/pages.yml`](.github/workflows/pages.yml)）
+- 站点地址：https://timeroute.github.io/scidata-studio/zh/  
+  英文：https://timeroute.github.io/scidata-studio/
+
 ## 工程结构
 
 ```text
 apps/desktop          # GPUI Kit 桌面应用
+docs/                 # GitHub Pages 官网与截图
 crates/
   app-core            # 会话、打开文件、绘图文档
   data-core           # Dataset / Variable / Slice 模型

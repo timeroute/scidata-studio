@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SciData Studio — scientific data workbench</title>
+    <meta
+      name="description"
+      content="Cross-platform desktop app for NetCDF, HDF5, and GRIB inspection and visualization."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <nav class="nav" aria-label="Primary">
+        <a class="brand" href="./">SciData Studio <span>Workbench</span></a>
+        <div class="nav-links">
+          <a href="#workflow">Workflow</a>
+          <a href="#gallery">Gallery</a>
+          <a href="#get-started">Get started</a>
+          <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
+          <div class="lang-switch" aria-label="Language">
+            <a href="./" aria-current="page">EN</a>
+            <a href="./zh/">中文</a>
+          </div>
+        </div>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" aria-label="Hero">
+        <div class="hero-media" aria-hidden="true"></div>
+        <div class="hero-inner">
+          <p class="kicker">Scientific workbench</p>
+          <h1>SciData Studio</h1>
+          <p class="lead">
+            Open NetCDF, HDF5, or GRIB files. Inspect fields first, then plot
+            only when you need a figure.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/timeroute/scidata-studio">
+              View on GitHub
+            </a>
+            <a class="btn btn-ghost" href="#get-started">Build from source</a>
+          </div>
+          <p class="meta-line">Rust · GPUI Kit · Plot Engine · Apache-2.0</p>
+        </div>
+      </section>
+
+      <section id="workflow">
+        <div class="section-head">
+          <h2>Open → Inspect → Plot</h2>
+          <p>
+            A database-IDE style shell with persisted connections, Data tabs for
+            variables, and Plot tabs with type, colormap, slice, and statistics
+            in one place.
+          </p>
+        </div>
+        <div class="steps">
+          <article class="step">
+            <div class="num">01</div>
+            <h3>Open</h3>
+            <p>Load files from the toolbar or by drag-and-drop. Paths stay in the sidebar.</p>
+          </article>
+          <article class="step">
+            <div class="num">02</div>
+            <h3>Inspect</h3>
+            <p>Review variables, dimensions, and attributes in the Data tab.</p>
+          </article>
+          <article class="step">
+            <div class="num">03</div>
+            <h3>Plot</h3>
+            <p>Create a plot from a variable card; tune type and slice in-tab.</p>
+          </article>
+        </div>
+        <div class="pill-row" aria-label="Supported formats">
+          <span class="pill">NetCDF</span>
+          <span class="pill">HDF5</span>
+          <span class="pill">GRIB</span>
+          <span class="pill">English / 简体中文</span>
+          <span class="pill">Light / Dark</span>
+        </div>
+      </section>
+
+      <section id="gallery">
+        <div class="section-head">
+          <h2>Product gallery</h2>
+          <p>English UI in light and dark themes, plus the Data and Plot workflow.</p>
+        </div>
+        <div class="shot-grid">
+          <figure class="shot">
+            <img
+              src="screenshots/en-light-plot.png"
+              alt="Heatmap plot with in-tab settings in English light theme"
+              width="1442"
+              height="930"
+              loading="lazy"
+            />
+            <figcaption>Plot tab — heatmap, probe, and in-tab settings</figcaption>
+          </figure>
+          <div class="shot-stack">
+            <figure class="shot">
+              <img
+                src="screenshots/en-light-data.png"
+                alt="Data tab with variable cards in English light theme"
+                width="1442"
+                height="930"
+                loading="lazy"
+              />
+              <figcaption>Data tab — variable cards and Plot action</figcaption>
+            </figure>
+            <figure class="shot">
+              <img
+                src="screenshots/en-light-settings.png"
+                alt="Settings dialog for language and theme"
+                width="1442"
+                height="930"
+                loading="lazy"
+              />
+              <figcaption>Settings — language and theme</figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="themes" style="margin-top: 1rem">
+          <figure class="shot">
+            <img
+              src="screenshots/en-light-home.png"
+              alt="Welcome screen in English light theme"
+              width="1442"
+              height="930"
+              loading="lazy"
+            />
+            <figcaption>Welcome — light</figcaption>
+          </figure>
+          <figure class="shot">
+            <img
+              src="screenshots/en-dark-home.png"
+              alt="Welcome screen in English dark theme"
+              width="1442"
+              height="930"
+              loading="lazy"
+            />
+            <figcaption>Welcome — dark</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="get-started" class="cta-band" aria-label="Get started">
+        <h2>Get started from the repository</h2>
+        <p>
+          SciData Studio is a Rust desktop app. Clone the repo, install system
+          NetCDF/HDF5 dependencies for your platform, then build with Cargo.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="https://github.com/timeroute/scidata-studio#run">
+            Read the build guide
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/timeroute/scidata-studio/releases">
+            Releases
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>SciData Studio · Apache-2.0</span>
+        <span>
+          <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
+          ·
+          <a href="./zh/">中文</a>
+        </span>
+      </div>
+    </footer>
+    <script src="site.js" defer></script>
+  </body>
+</html>
