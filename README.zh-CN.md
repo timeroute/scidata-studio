@@ -13,7 +13,7 @@
 - 渐进式工作流：空启动 → 打开文件 → 查看 → 按需绘图
 - 格式：NetCDF（分组）、HDF5（真实维名/坐标）、GRIB（参数语义）、Demo
 - 可编辑切片：All / Index / Range（含步长）
-- 绘图：曲线、散点、热力图、等值线叠加、矢量风速 √(u²+v²)
+- 绘图：曲线、散点、热力图、等值线叠加（`contour` / d3-contour）、矢量风速 √(u²+v²)
 - 真实坐标轴与单位；鼠标探针；滚轮缩放 / 拖拽平移；时次播放
 - 统计（min/max/mean/NaN）；多图对比；工作区 JSON 保存/恢复
 - 带坐标的 CSV 与 PNG 导出
@@ -125,9 +125,8 @@ cargo test -p data-core -p data-processing -p plot-core
 
 ## 后续方向
 
-- Dock 多面板布局持久化、多图表联动与动画播放
-- Contour / 统计图 / wgpu GPU 加速热力图
-- 工作区配置保存与可复现分析流程
+- Dock 多面板布局持久化与多图联动
+- wgpu GPU 加速热力图
 - Windows / macOS 安装包与更多真实 GRIB 网格语义
 
 ## 更新日志

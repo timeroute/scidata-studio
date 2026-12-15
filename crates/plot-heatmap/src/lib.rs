@@ -252,17 +252,16 @@ fn draw_contours(
     let (x_origin, x_step) = grid_axis(data, 1, nx, x_lo, x_hi);
     let (y_origin, y_step) = grid_axis(data, 0, ny, y_lo, y_hi);
 
-    let builder = contour::ContourBuilder::new(nx, ny, true)
-        .x_origin(x_origin)
-        .y_origin(y_origin)
-        .x_step(x_step)
-        .y_step(y_step);
-
+    // Keep isolines in grid-index space so rim filtering is reliable
+    // (ContourBuilder maps the outer edge to index 0 / nx / ny).
+    let builder = contour::ContourBuilder::new(nx, ny, true);
     let Ok(lines) = builder.lines(&samples, &thresholds) else {
         return;
     };
 
-    let to_px = |x: f64, y: f64| -> (i32, i32) {
+    let to_px = |gx: f64, gy: f64| -> (i32, i32) {
+        let x = gx * x_step + x_origin;
+        let y = gy * y_step + y_origin;
         let u = ((x - x_lo) / (x_hi - x_lo).abs().max(f64::EPSILON)) as f32;
         let v = ((y_hi - y) / (y_hi - y_lo).abs().max(f64::EPSILON)) as f32;
         (
@@ -273,35 +272,63 @@ fn draw_contours(
 
     let stroke = Rgba::new(248, 248, 250, 235);
     let halo = Rgba::new(18, 20, 24, 140);
-    // Isolines that follow the domain rim look like a dashed picture frame —
-    // drop any segment that touches the outer band.
-    let band_x = (x_hi - x_lo).abs().max(f64::EPSILON) / (nx.saturating_sub(1).max(1) as f64) * 0.75;
-    let band_y = (y_hi - y_lo).abs().max(f64::EPSILON) / (ny.saturating_sub(1).max(1) as f64) * 0.75;
-    let touches_rim = |x: f64, y: f64| {
-        (x - x_lo).abs() <= band_x
-            || (x - x_hi).abs() <= band_x
-            || (y - y_lo).abs() <= band_y
-            || (y - y_hi).abs() <= band_y
+    let rim = |gx: f64, gy: f64| {
+        gx <= 0.6 || gy <= 0.6 || gx >= nx as f64 - 0.6 || gy >= ny as f64 - 0.6
     };
 
     for line in &lines {
         for ls in &line.geometry().0 {
-            let coords = &ls.0;
-            if coords.len() < 2 {
+            if ls.0.len() < 2 {
                 continue;
             }
-            for w in coords.windows(2) {
-                if touches_rim(w[0].x, w[0].y) || touches_rim(w[1].x, w[1].y) {
-                    continue;
+            // Split at rim touches so domain-border frames disappear.
+            let mut run: Vec<(f64, f64)> = Vec::new();
+            let flush = |fb: &mut Framebuffer, run: &mut Vec<(f64, f64)>| {
+                if run.len() < 2 {
+                    run.clear();
+                    return;
                 }
-                let p0 = to_px(w[0].x, w[0].y);
-                let p1 = to_px(w[1].x, w[1].y);
-                fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, halo);
-                fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, halo);
-                fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
+                let smooth = chaikin(run, 2);
+                for w in smooth.windows(2) {
+                    let p0 = to_px(w[0].0, w[0].1);
+                    let p1 = to_px(w[1].0, w[1].1);
+                    fb.line(p0.0 + 1, p0.1, p1.0 + 1, p1.1, halo);
+                    fb.line(p0.0, p0.1 + 1, p1.0, p1.1 + 1, halo);
+                    fb.line(p0.0, p0.1, p1.0, p1.1, stroke);
+                }
+                run.clear();
+            };
+            for c in &ls.0 {
+                if rim(c.x, c.y) {
+                    flush(fb, &mut run);
+                } else {
+                    run.push((c.x, c.y));
+                }
             }
+            flush(fb, &mut run);
         }
     }
+}
+
+/// Chaikin corner-cutting for visually smoother isolines.
+fn chaikin(points: &[(f64, f64)], iterations: usize) -> Vec<(f64, f64)> {
+    let mut pts = points.to_vec();
+    for _ in 0..iterations {
+        if pts.len() < 2 {
+            break;
+        }
+        let mut next = Vec::with_capacity(pts.len() * 2);
+        next.push(pts[0]);
+        for w in pts.windows(2) {
+            let (x0, y0) = w[0];
+            let (x1, y1) = w[1];
+            next.push((0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1));
+            next.push((0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1));
+        }
+        next.push(*pts.last().unwrap());
+        pts = next;
+    }
+    pts
 }
 
 fn grid_axis(

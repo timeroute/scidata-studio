@@ -13,7 +13,7 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 - Progressive workflow: empty start → open file(s) → inspect → plot on demand
 - Formats: NetCDF (groups), HDF5 (named dims / coords), GRIB (parameter semantics), Demo
 - Editable slices: All / Index / Range with stride
-- Plots: line, scatter, heatmap, contour overlay, vector speed √(u²+v²)
+- Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines), vector speed √(u²+v²)
 - Real coordinate axes + units; mouse probe; scroll zoom / drag pan; time play
 - Stats (min/max/mean/NaN); multi-plot compare tabs; workspace JSON save/restore
 - CSV (with coordinates) and PNG export
@@ -125,9 +125,8 @@ cargo test -p data-core -p data-processing -p plot-core
 
 ## Roadmap
 
-- Persistent multi-panel dock layout, linked plots, animation playback
-- Contour / statistical plots / wgpu-accelerated heatmaps
-- Workspace save / reproducible analysis flows
+- Persistent multi-panel dock layout and linked multi-plot views
+- wgpu-accelerated heatmaps
 - Windows / macOS installers and richer GRIB grid semantics
 
 ## Changelog
