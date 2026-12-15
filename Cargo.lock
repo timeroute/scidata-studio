@@ -5844,7 +5844,6 @@ dependencies = [
  "data-core",
  "render-api",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -7901,7 +7900,6 @@ dependencies = [
 name = "ui-shell"
 version = "0.1.0"
 dependencies = [
- "gpui-kit",
  "serde",
 ]
 

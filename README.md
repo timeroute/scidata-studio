@@ -8,14 +8,14 @@ Stack: **Rust + GPUI Kit + dedicated Plot Engine** (CPU rendering today, wgpu re
 
 ## Features
 
-- Desktop workbench (database-IDE style): sidebar connections, multi-tab editors (data / plot / compare), inspector / slice / stats
+- Desktop workbench: sidebar connections, Data / Plot tabs, plot settings panel (type, colormap, slice, statistics). Compare mode is disabled in this release.
 - Bilingual UI (English / 简体中文) and light / dark themes (follow system by default)
-- Progressive workflow: toolbar + sidebar + content from launch → open via toolbar → double-click / right-click Open on a saved connection → plot/compare in new tabs
+- Workflow: open files from the toolbar or drag them in → the Data tab opens automatically → click Plot on a variable card to open a Plot tab
 - Formats: NetCDF (groups), HDF5 (named dims / coords), GRIB (parameter semantics), Demo
 - Editable slices: All / Index / Range with stride
-- Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines), vector speed √(u²+v²)
-- Real coordinate axes + units; mouse probe; scroll zoom / drag pan; time play
-- Stats (min/max/mean/NaN); multi-plot compare tabs; persisted sidebar connections (Close keeps the entry; Remove deletes it)
+- Plots: line, scatter, heatmap, contour overlay (`contour` / d3-contour isolines). Vector speed is hidden for now (code kept).
+- Coordinate axes with units; cursor value probe; time stepping
+- Stats (min/max/mean/NaN); persisted sidebar connections (Close keeps the entry; Remove deletes it)
 - CSV (with coordinates) and PNG export
 
 ## Dependencies
@@ -87,8 +87,8 @@ On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. Fi
 At launch the shell already shows toolbar, sidebar, and content (version / about). Typical flow:
 
 1. Use the toolbar **Open files**, or drag a `.nc` / `.h5` / `.grib2` onto the window — opened paths stay in the sidebar connection list
-2. Double-click or right-click **Open** on a connection to load it and open a **Data** tab; right-click **Close file** unloads data but keeps the entry; **Remove** deletes the saved connection
-3. Click **Heatmap** / **Line** to open a new **Plot** tab; use **Compare** to switch plots across files
+2. Opening files (toolbar or drag-and-drop) automatically opens a **Data** tab; a saved connection can also be double-clicked / right-clicked **Open**. Right-click **Close file** unloads data but keeps the entry; **Remove** deletes the saved connection
+3. Click **Plot** on a variable card in the Data tab to open a **Plot** tab; plot type, colormap, slice, and statistics are in the panel on the right side of that tab
 4. Step time with **◀ Time / Time ▶** when a plot exists
 5. Use **Settings** for language and theme
 6. Use **Export ▾** to save CSV or a plot PNG

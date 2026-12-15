@@ -9,4 +9,3 @@ description = "Scientific plot documents, axes, colormaps and layout"
 data-core.workspace = true
 render-api.workspace = true
 serde.workspace = true
-serde_json.workspace = true

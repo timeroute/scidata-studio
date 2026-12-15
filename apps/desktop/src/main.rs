@@ -22,14 +22,19 @@ fn main() {
             // Default: follow system light/dark appearance.
             Theme::sync_system_appearance(None, cx);
 
-            let mut options = WindowOptions::default();
-            options.window_bounds =
-                Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx));
-            options.titlebar = Some(TitlebarOptions {
-                title: Some(APP_NAME.into()),
-                appears_transparent: false,
-                traffic_light_position: None,
-            });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(
+                    None,
+                    size(px(1440.), px(900.)),
+                    cx,
+                )),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(APP_NAME.into()),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                }),
+                ..Default::default()
+            };
 
             open_window(options, cx, |window, cx| {
                 // Prefer window appearance when available (more reliable on Linux).

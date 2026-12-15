@@ -406,22 +406,15 @@ impl AppSession {
         Ok(array)
     }
 
-    pub fn create_plot_for_variable(
-        &mut self,
-        dataset_id: DatasetId,
-        variable: &str,
+    /// Build the default slice for a variable depending on the requested plot kind.
+    fn selection_for_kind(
+        ds: &Dataset,
+        meta: &VariableMetadata,
         kind: PlotKind,
-    ) -> Result<usize> {
-        let ds = self
-            .dataset(dataset_id)
-            .ok_or_else(|| anyhow!("dataset missing"))?;
-        let meta: VariableMetadata = ds
-            .variable(variable)
-            .cloned()
-            .ok_or_else(|| anyhow!("variable {variable} missing"))?;
-        let mut selection = default_plot_selection(&dataset_id.to_string(), &meta);
+    ) -> DimensionSelection {
+        let mut selection = default_plot_selection(&ds.id.to_string(), meta);
 
-        // For line/scatter: prefer a non-time dim as X so ◀▶ time stepping keeps working.
+        // For line/scatter: prefer a non-time dim as X so time stepping keeps working.
         if matches!(kind, PlotKind::Line | PlotKind::Scatter) && meta.rank() >= 1 {
             let preferred_x = meta
                 .dimensions
@@ -446,18 +439,12 @@ impl AppSession {
                     *sel = DimSel::index(0);
                 }
             }
-            while selection
-                .output_shape(&meta)
-                .map(|s| s.len())
-                .unwrap_or(0)
-                > 1
-            {
-                if let Some((name, sel)) = selection
+            while selection.output_shape(meta).map(|s| s.len()).unwrap_or(0) > 1 {
+                if let Some((_, sel)) = selection
                     .dims
                     .iter_mut()
                     .find(|(n, s)| !s.reduces() && preferred_x.as_deref() != Some(n.as_str()))
                 {
-                    let _ = name;
                     *sel = DimSel::index(0);
                 } else {
                     break;
@@ -466,8 +453,41 @@ impl AppSession {
         }
 
         if matches!(kind, PlotKind::Heatmap | PlotKind::Contour) {
-            apply_display_limit(&mut selection, &meta, MAX_DISPLAY_CELLS);
+            apply_display_limit(&mut selection, meta, MAX_DISPLAY_CELLS);
         }
+        selection
+    }
+
+    /// Index of the existing plot for this dataset/variable, if any.
+    pub fn find_plot_for_variable(&self, dataset_id: &str, variable: &str) -> Option<usize> {
+        self.plots.iter().position(|p| {
+            p.dataset_id == dataset_id
+                && p.variable == variable
+                && !p.style.title.starts_with("speed(")
+        })
+    }
+
+    /// Index of an existing derived plot by its title, e.g. speed(U10,V10).
+    pub fn find_plot_by_title(&self, dataset_id: &str, title: &str) -> Option<usize> {
+        self.plots
+            .iter()
+            .position(|p| p.dataset_id == dataset_id && p.style.title == title)
+    }
+
+    pub fn create_plot_for_variable(
+        &mut self,
+        dataset_id: DatasetId,
+        variable: &str,
+        kind: PlotKind,
+    ) -> Result<usize> {
+        let ds = self
+            .dataset(dataset_id)
+            .ok_or_else(|| anyhow!("dataset missing"))?;
+        let meta: VariableMetadata = ds
+            .variable(variable)
+            .cloned()
+            .ok_or_else(|| anyhow!("variable {variable} missing"))?;
+        let selection = Self::selection_for_kind(ds, &meta, kind);
 
         let id = Uuid::new_v4().to_string();
         let mut doc = match kind {
@@ -611,24 +631,80 @@ impl AppSession {
         Ok(())
     }
 
-    pub fn set_plot_kind(&mut self, kind: PlotKind) -> Result<()> {
-        let plot = self
-            .active_plot_mut()
-            .ok_or_else(|| anyhow!("no active plot"))?;
-        match (plot.kind, kind) {
-            (PlotKind::Line | PlotKind::Scatter, PlotKind::Line | PlotKind::Scatter) => {
-                plot.kind = kind;
+    /// Switch the type of an existing plot in place, rebuilding the slice when
+    /// moving between 1-D and 2-D presentations.
+    pub fn set_plot_kind_at(&mut self, idx: usize, kind: PlotKind) -> Result<()> {
+        let old = self.plots.get(idx).ok_or_else(|| anyhow!("plot missing"))?.clone();
+        // A derived speed plot is a Heatmap, but its payload is computed from
+        // U/V instead of being read from the stored variable. Rebuild it when
+        // switching back to a normal chart type, even if the kinds match.
+        let is_vector_speed = old.style.title.starts_with("speed(");
+        if old.kind == kind && !is_vector_speed {
+            self.active_plot = Some(idx);
+            return Ok(());
+        }
+
+        let same_family = matches!(
+            (old.kind, kind),
+            (PlotKind::Line | PlotKind::Scatter, PlotKind::Line | PlotKind::Scatter)
+                | (PlotKind::Heatmap | PlotKind::Contour, PlotKind::Heatmap | PlotKind::Contour)
+        );
+        let mut next = old.clone();
+        if !same_family || is_vector_speed {
+            let dataset_id = Uuid::parse_str(&old.dataset_id)
+                .map_err(|e| anyhow!("bad dataset id: {e}"))?;
+            let ds = self
+                .dataset(DatasetId(dataset_id))
+                .cloned()
+                .ok_or_else(|| anyhow!("dataset missing"))?;
+            let meta = ds
+                .variable(&old.variable)
+                .cloned()
+                .ok_or_else(|| anyhow!("variable missing"))?;
+            let selection = Self::selection_for_kind(&ds, &meta, kind);
+            next = match kind {
+                PlotKind::Heatmap | PlotKind::Contour => {
+                    PlotDocument::new_heatmap(
+                        old.id.clone(),
+                        old.dataset_id.clone(),
+                        old.variable.clone(),
+                        selection,
+                    )
+                }
+                PlotKind::Line | PlotKind::Scatter => {
+                    PlotDocument::new_line(
+                        old.id.clone(),
+                        old.dataset_id.clone(),
+                        old.variable.clone(),
+                        selection,
+                    )
+                }
+            };
+            next.time_index = old.time_index;
+            // Keep user styling for ordinary switches; a derived speed plot
+            // gets fresh defaults (title, colormap and color range).
+            if !is_vector_speed {
+                next.style = old.style.clone();
             }
-            (PlotKind::Heatmap | PlotKind::Contour, PlotKind::Heatmap | PlotKind::Contour) => {
-                plot.kind = kind;
-            }
-            _ => {
-                return Err(anyhow!(
-                    "cannot switch between 1D and 2D plot kinds; create a new plot"
-                ));
+            if let Ok(array) = self.read_slice(DatasetId(dataset_id), &old.variable, &next.selection) {
+                sync_axes_from_array(&mut next, &array);
+                if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
+                    if let Some(u) = array.units.clone() {
+                        next.y_axis = next.y_axis.clone().with_units(u);
+                    }
+                }
             }
         }
+        next.kind = kind;
+        self.plots[idx] = next;
+        self.active_plot = Some(idx);
+        self.status = format!("Switched to {} plot for {}", kind.as_str(), old.variable);
         Ok(())
+    }
+
+    pub fn set_plot_kind(&mut self, kind: PlotKind) -> Result<()> {
+        let idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        self.set_plot_kind_at(idx, kind)
     }
 
     /// For 1D plots: keep `axis_dim` free (X) and fix every other dim to an index.

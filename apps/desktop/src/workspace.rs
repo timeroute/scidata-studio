@@ -1,11 +1,11 @@
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use app_core::AppSession;
-use data_core::{DataArray, DatasetId, DimSel, VariableMetadata};
-use data_processing::ArrayStats;
+use data_core::{DataArray, DatasetId, DimSel, GroupNode, SliceResultKind, VariableMetadata};
+use data_processing::{ArrayStats, default_plot_selection};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode,
     button::{Button, ButtonVariants as _},
@@ -13,13 +13,14 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
 use plot_core::{CURATED_COLORMAPS, PlotKind, packing_legend, sync_axes_from_array};
 use plot_heatmap::HeatmapPlot;
-use plot_interaction::{InteractionState, ViewTransform};
+use plot_interaction::InteractionState;
 use plot_line::LinePlot;
 use render_api::PlotRenderer;
 use smallvec::smallvec;
@@ -38,7 +39,8 @@ enum ContentTab {
     File { dataset_id: DatasetId },
     /// One plot document rendered in its own tab.
     Plot { plot_id: String },
-    /// Cross-file plot picker / compare surface.
+    /// Cross-file plot picker / compare surface (hidden for now).
+    #[allow(dead_code)]
     Compare,
 }
 
@@ -87,6 +89,79 @@ impl ConsoleColors {
     }
 }
 
+/// Chart types that fit the selected variable's dimensionality.
+#[derive(Clone, Copy, Default)]
+struct PlotCapability {
+    one_d: bool,
+    two_d: bool,
+    vector: bool,
+}
+
+impl PlotCapability {
+    fn allows(self, kind: PlotKind) -> bool {
+        match kind {
+            PlotKind::Line | PlotKind::Scatter => self.one_d,
+            PlotKind::Heatmap | PlotKind::Contour => self.two_d,
+        }
+    }
+}
+
+/// path, display name, format badge, open dataset id, expanded, meta rows
+type ConnNode = (PathBuf, String, String, Option<DatasetId>, bool, Vec<(String, String)>);
+
+struct CatalogModel<'a> {
+    locale: Locale,
+    colors: &'a ConsoleColors,
+    connections: &'a [ConnNode],
+    filter: Entity<InputState>,
+    selected_ds: Option<DatasetId>,
+    selected_path: Option<&'a Path>,
+    connections_empty: bool,
+}
+
+struct FilePaneModel<'a> {
+    dataset: Option<(String, String, String, usize)>,
+    file_ds: Option<DatasetId>,
+    groups: &'a [String],
+    selected_group: Option<String>,
+    variables: &'a [VariableMetadata],
+}
+
+struct PlotPaneModel<'a> {
+    image: Option<Arc<RenderImage>>,
+    epoch: String,
+    probe: SharedString,
+    axis_caption: SharedString,
+    playing: bool,
+    compare_mode: bool,
+    plot_titles: &'a [(String, String)],
+    active_plot_index: Option<usize>,
+    error: SharedString,
+    time_index: usize,
+}
+
+struct InspectorModel<'a> {
+    variable: Option<&'a VariableMetadata>,
+    plot: Option<&'a plot_core::PlotDocument>,
+    capability: PlotCapability,
+    dims: &'a [(String, DimSel)],
+    stats_text: SharedString,
+}
+
+struct WorkbenchModel<'a> {
+    locale: Locale,
+    colors: &'a ConsoleColors,
+    catalog: CatalogModel<'a>,
+    file: FilePaneModel<'a>,
+    plot: PlotPaneModel<'a>,
+    inspector: InspectorModel<'a>,
+    tabs: &'a [(ContentTab, String)],
+    active_tab: Option<usize>,
+    dataset_summary: Option<(String, String, String, usize)>,
+    active_plot: Option<&'a plot_core::PlotDocument>,
+    empty_session: bool,
+}
+
 pub struct StudioApp {
     session: AppSession,
     selected_dataset: Option<DatasetId>,
@@ -98,6 +173,8 @@ pub struct StudioApp {
     active_tab: Option<usize>,
     /// Expanded connection nodes in the sidebar tree.
     expanded_datasets: HashSet<DatasetId>,
+    /// Group selected in the File tab for datasets that have HDF5/NetCDF groups.
+    file_group_selection: HashMap<DatasetId, String>,
     settings_open: bool,
     connection_filter: Entity<InputState>,
     plot_image: Option<Arc<RenderImage>>,
@@ -137,6 +214,7 @@ impl StudioApp {
             tabs: Vec::new(),
             active_tab: None,
             expanded_datasets: HashSet::new(),
+            file_group_selection: HashMap::new(),
             settings_open: false,
             connection_filter,
             plot_image: None,
@@ -280,33 +358,26 @@ impl StudioApp {
                 let collapsed_heatmap = matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
                     && array.rank() < 2;
 
-                if self.interaction.view.is_none() {
-                    self.seed_view_from_axes(&plot, &array);
-                } else if collapsed_heatmap {
-                    // Drop a stale 2-D view window when the field collapses to 1-D.
-                    self.interaction.view = None;
-                    self.seed_view_from_axes(&plot, &array);
-                }
-
                 let (w, h) = self.plot_size;
-                let view = self.interaction.view.as_ref();
                 let rendered = if render_as_line {
                     // Keep document kind; temporarily render with line geometry.
                     let mut line_doc = plot.clone();
                     if collapsed_heatmap {
                         line_doc.kind = PlotKind::Line;
                     }
-                    LinePlot::render_with_view(&line_doc, &array, w, h, view)
+                    LinePlot::render(&line_doc, &array, w, h)
                 } else {
-                    HeatmapPlot::render_with_view(&plot, &array, w, h, view)
+                    HeatmapPlot::render(&plot, &array, w, h)
                 };
                 let fb = rendered.framebuffer();
-                let mut imgbuf = RgbaImage::new(fb.width, fb.height);
-                for (i, px) in fb.pixels.iter().enumerate() {
-                    let x = (i as u32) % fb.width;
-                    let y = (i as u32) / fb.width;
-                    imgbuf.put_pixel(x, y, Rgba([px.r, px.g, px.b, px.a]));
+                // GPUI expects BGRA bytes for RenderImage; feed it B/G/R/A so
+                // the on-screen colors match the framebuffer's intended RGB.
+                let mut bgra = Vec::with_capacity(fb.pixels.len() * 4);
+                for px in &fb.pixels {
+                    bgra.extend_from_slice(&[px.b, px.g, px.r, px.a]);
                 }
+                let imgbuf = RgbaImage::from_raw(fb.width, fb.height, bgra)
+                    .unwrap_or_else(|| RgbaImage::new(fb.width, fb.height));
                 let frame = image::Frame::new(imgbuf);
                 self.plot_image = Some(Arc::new(RenderImage::new(smallvec![frame])));
                 self.error = "".into();
@@ -362,12 +433,12 @@ impl StudioApp {
                     .into();
                 } else if collapsed_heatmap {
                     self.probe_text = format!(
-                        "{} · {} · t={} · {} · {}{pack}",
+                        "{} · {} · t={} · {} · len {}{pack}",
                         plot.style.title,
                         t("plot.collapsed_1d", self.locale),
                         plot.time_index,
                         units,
-                        format!("len {}", array.len()),
+                        array.len(),
                     )
                     .into();
                 } else {
@@ -396,55 +467,6 @@ impl StudioApp {
         cx.notify();
     }
 
-    fn seed_view_from_axes(&mut self, plot: &plot_core::PlotDocument, array: &DataArray) {
-        let pad = |lo: f64, hi: f64| -> (f64, f64) {
-            if (hi - lo).abs() < f64::EPSILON {
-                (lo - 1.0, hi + 1.0)
-            } else {
-                let pad = (hi - lo).abs() * 0.05;
-                (lo - pad, hi + pad)
-            }
-        };
-
-        let profile = matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) || array.rank() < 2;
-        let (xmin, xmax) = match (plot.x_axis.min, plot.x_axis.max) {
-            (Some(a), Some(b)) => (a, b),
-            _ => array
-                .coordinates
-                .first()
-                .filter(|_| profile)
-                .or_else(|| array.coordinates.get(1))
-                .or_else(|| array.coordinates.first())
-                .and_then(|c| {
-                    Some((
-                        c.values.iter().copied().reduce(f64::min)?,
-                        c.values.iter().copied().reduce(f64::max)?,
-                    ))
-                })
-                .unwrap_or((0.0, 1.0)),
-        };
-        let (ymin, ymax) = if profile {
-            array.finite_minmax().unwrap_or((0.0, 1.0))
-        } else {
-            match (plot.y_axis.min, plot.y_axis.max) {
-                (Some(a), Some(b)) => (a, b),
-                _ => array
-                    .coordinates
-                    .first()
-                    .and_then(|c| {
-                        Some((
-                            c.values.iter().copied().reduce(f64::min)?,
-                            c.values.iter().copied().reduce(f64::max)?,
-                        ))
-                    })
-                    .unwrap_or((0.0, 1.0)),
-            }
-        };
-        let (xmin, xmax) = pad(xmin, xmax);
-        let (ymin, ymax) = pad(ymin, ymax);
-        self.interaction.view = Some(ViewTransform::from_range(xmin, xmax, ymin, ymax));
-    }
-
     fn probe_at_norm(&mut self, u: f32, v: f32, cx: &mut Context<Self>) {
         let Some(plot) = self.session.active_plot().cloned() else {
             return;
@@ -452,12 +474,11 @@ impl StudioApp {
         let Some(array) = self.last_array.as_ref() else {
             return;
         };
-        let view = self.interaction.view.as_ref();
         let units = array.units.clone().unwrap_or_default();
         let label = if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
             && array.as_2d().is_some()
         {
-            HeatmapPlot::probe_with_view(array, u, v, view).map(|p| {
+            HeatmapPlot::probe(array, u, v).map(|p| {
                 format!(
                     "probe x={:.4} y={:.4} [{}:{},{}] val={:.6} {units}",
                     p.x, p.y, plot.x_axis.label, p.col, p.row, p.value
@@ -481,25 +502,6 @@ impl StudioApp {
             self.probe_text = text.into();
             cx.notify();
         }
-    }
-
-    fn zoom_plot(&mut self, factor: f64, fx: f64, fy: f64, cx: &mut Context<Self>) {
-        if let Some(view) = self.interaction.view.as_mut() {
-            view.zoom_at(fx, fy, factor);
-        }
-        self.rebuild_plot(cx);
-    }
-
-    fn pan_plot(&mut self, dx: f64, dy: f64, cx: &mut Context<Self>) {
-        if let Some(view) = self.interaction.view.as_mut() {
-            view.pan(dx, dy);
-        }
-        self.rebuild_plot(cx);
-    }
-
-    fn reset_view(&mut self, cx: &mut Context<Self>) {
-        self.interaction.view = None;
-        self.rebuild_plot(cx);
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -538,7 +540,6 @@ impl StudioApp {
             cx.notify();
             return;
         }
-        self.interaction.view = None;
         self.rebuild_plot(cx);
     }
 
@@ -599,7 +600,6 @@ impl StudioApp {
             cx.notify();
             return;
         }
-        self.interaction.view = None;
         self.rebuild_plot(cx);
     }
 
@@ -685,10 +685,10 @@ impl StudioApp {
         {
             let next = self.session.datasets().first().map(|d| d.id);
             self.selected_dataset = next;
-            if let Some(id) = next {
-                if let Some(d) = self.session.dataset(id) {
-                    self.selected_connection_path = Some(d.source.clone());
-                }
+            if let Some(id) = next
+                && let Some(d) = self.session.dataset(id)
+            {
+                self.selected_connection_path = Some(d.source.clone());
             }
             self.selected_variable = next.and_then(|id| {
                 self.session
@@ -790,6 +790,7 @@ impl StudioApp {
         }
     }
 
+    #[allow(dead_code)]
     fn open_compare_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(ix) = self.tabs.iter().position(|t| matches!(t, ContentTab::Compare)) {
             self.active_tab = Some(ix);
@@ -841,13 +842,12 @@ impl StudioApp {
             ContentTab::Plot { plot_id } => {
                 if let Some(i) = self.session.plots().iter().position(|p| p.id == plot_id) {
                     self.session.set_active_plot(i);
-                    if let Some(p) = self.session.active_plot() {
-                        if let Ok(u) = Uuid::parse_str(&p.dataset_id) {
-                            self.selected_dataset = Some(DatasetId(u));
-                            self.selected_variable = Some(p.variable.clone());
-                        }
+                    if let Some(p) = self.session.active_plot()
+                        && let Ok(u) = Uuid::parse_str(&p.dataset_id)
+                    {
+                        self.selected_dataset = Some(DatasetId(u));
+                        self.selected_variable = Some(p.variable.clone());
                     }
-                    self.interaction.view = None;
                     self.rebuild_plot(cx);
                 } else {
                     cx.notify();
@@ -893,10 +893,12 @@ impl StudioApp {
         self.after_close(cx);
     }
 
+    #[allow(dead_code)]
     fn plot_contour(&mut self, cx: &mut Context<Self>) {
         self.plot_selected(PlotKind::Contour, cx);
     }
 
+    #[allow(dead_code)]
     fn plot_vector_speed(&mut self, cx: &mut Context<Self>) {
         let locale = self.locale;
         let Some(ds) = self.selected_dataset else {
@@ -904,30 +906,29 @@ impl StudioApp {
             cx.notify();
             return;
         };
-        let vars: Vec<String> = self
-            .session
-            .dataset(ds)
-            .map(|d| d.variables().into_iter().map(|v| v.name.clone()).collect())
-            .unwrap_or_default();
-        let u = vars
-            .iter()
-            .find(|n| {
-                let l = n.to_ascii_lowercase();
-                l.contains("u10") || l == "u" || l.ends_with("_u")
-            })
-            .cloned();
-        let v = vars
-            .iter()
-            .find(|n| {
-                let l = n.to_ascii_lowercase();
-                l.contains("v10") || l == "v" || l.ends_with("_v")
-            })
-            .cloned();
-        let (Some(u), Some(v)) = (u, v) else {
+        let capability = self.selected_plot_capability();
+        if !capability.vector {
+            self.error = if capability.two_d {
+                t("error.need_uv", locale).into()
+            } else {
+                t("error.plot_kind_mismatch", locale).into()
+            };
+            cx.notify();
+            return;
+        }
+        let Some((u, v)) = self.find_uv(ds) else {
             self.error = t("error.need_uv", locale).into();
             cx.notify();
             return;
         };
+        let ds_key = ds.to_string();
+        let speed_title = format!("speed({u},{v})");
+        if let Some(idx) = self.session.find_plot_by_title(&ds_key, &speed_title) {
+            self.session.set_active_plot(idx);
+            let plot_id = self.session.plots()[idx].id.clone();
+            self.open_plot_tab(&plot_id, true, cx);
+            return;
+        }
         match self.session.create_vector_speed_plot(ds, &u, &v) {
             Ok(idx) => {
                 let plot_id = self
@@ -936,7 +937,6 @@ impl StudioApp {
                     .get(idx)
                     .map(|p| p.id.clone())
                     .unwrap_or_default();
-                self.interaction.view = None;
                 self.open_plot_tab(&plot_id, true, cx);
             }
             Err(err) => {
@@ -970,10 +970,10 @@ impl StudioApp {
             }
         }
         if let Some(id) = last {
-            self.select_connection(id, cx);
+            // Opening a file (including via drag-and-drop) also opens its Data tab.
+            self.open_file_tab(id, true, cx);
             self.probe_text = t("plot.probe_hint", self.locale).into();
             self.error = "".into();
-            // Connections appear in the sidebar; open an editor tab only on double-click.
         }
         if !errors.is_empty() {
             self.error = errors.join("\n").into();
@@ -1013,6 +1013,83 @@ impl StudioApp {
         self.open_paths(&files, cx);
     }
 
+    /// Find U/V component variables for the vector-speed plot.
+    fn find_uv(&self, dataset_id: DatasetId) -> Option<(String, String)> {
+        let vars: Vec<String> = self
+            .session
+            .dataset(dataset_id)
+            .map(|d| d.variables().into_iter().map(|v| v.name.clone()).collect())
+            .unwrap_or_default();
+        let u = vars
+            .iter()
+            .find(|n| {
+                let l = n.to_ascii_lowercase();
+                l.contains("u10") || l == "u" || l.ends_with("_u")
+            })
+            .cloned()?;
+        let v = vars
+            .iter()
+            .find(|n| {
+                let l = n.to_ascii_lowercase();
+                l.contains("v10") || l == "v" || l.ends_with("_v")
+            })
+            .cloned()?;
+        Some((u, v))
+    }
+
+    /// Which chart types fit this variable, based on the default slice shape.
+    fn plot_capability_for(&self, dataset_id: DatasetId, variable: &str) -> PlotCapability {
+        let Some(ds) = self.session.dataset(dataset_id) else {
+            return PlotCapability::default();
+        };
+        let Some(meta) = ds.variable(variable) else {
+            return PlotCapability::default();
+        };
+        let selection = default_plot_selection(&dataset_id.to_string(), meta);
+        let result = selection.result_kind(meta).ok();
+        let one_d = result == Some(SliceResultKind::Series1D);
+        let two_d = matches!(
+            result,
+            Some(SliceResultKind::Field2D | SliceResultKind::VolumeND)
+        );
+        // Vector speed depends on the U/V components, not on the selected
+        // variable, so check their slice shape independently.
+        let vector = self.find_uv(dataset_id).is_some_and(|(u, _)| {
+            ds.variable(&u).is_some_and(|um| {
+                let sel = default_plot_selection(&dataset_id.to_string(), um);
+                matches!(
+                    sel.result_kind(um).ok(),
+                    Some(SliceResultKind::Field2D | SliceResultKind::VolumeND)
+                )
+            })
+        });
+        PlotCapability {
+            one_d,
+            two_d,
+            vector,
+        }
+    }
+
+    fn selected_plot_capability(&self) -> PlotCapability {
+        match (self.selected_dataset, self.selected_variable.as_deref()) {
+            (Some(ds), Some(var)) => self.plot_capability_for(ds, var),
+            _ => PlotCapability::default(),
+        }
+    }
+
+    /// Open (or focus) a dedicated plot tab for a variable card.
+    fn plot_variable(
+        &mut self,
+        ds: DatasetId,
+        variable: String,
+        kind: PlotKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_dataset = Some(ds);
+        self.selected_variable = Some(variable);
+        self.plot_selected(kind, cx);
+    }
+
     fn plot_selected(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
         let locale = self.locale;
         let Some(ds) = self.selected_dataset else {
@@ -1025,6 +1102,24 @@ impl StudioApp {
             cx.notify();
             return;
         };
+        let ds_key = ds.to_string();
+        // One plot tab per dataset + variable: reuse it and switch the type in place.
+        if let Some(idx) = self.session.find_plot_for_variable(&ds_key, &var) {
+            if let Err(err) = self.session.set_plot_kind_at(idx, kind) {
+                self.error = format!("{err:#}").into();
+                cx.notify();
+                return;
+            }
+            self.session.set_active_plot(idx);
+            let plot_id = self.session.plots()[idx].id.clone();
+            self.open_plot_tab(&plot_id, true, cx);
+            return;
+        }
+        if !self.selected_plot_capability().allows(kind) {
+            self.error = t("error.plot_kind_mismatch", self.locale).into();
+            cx.notify();
+            return;
+        }
         match self.session.create_plot_for_variable(ds, &var, kind) {
             Ok(idx) => {
                 let plot_id = self
@@ -1033,7 +1128,6 @@ impl StudioApp {
                     .get(idx)
                     .map(|p| p.id.clone())
                     .unwrap_or_default();
-                self.interaction.view = None;
                 self.open_plot_tab(&plot_id, true, cx);
             }
             Err(err) => {
@@ -1095,6 +1189,14 @@ impl StudioApp {
     }
 
     fn set_plot_kind(&mut self, kind: PlotKind, cx: &mut Context<Self>) {
+        if let Some(plot) = self.session.active_plot().cloned()
+            && let Ok(id) = Uuid::parse_str(&plot.dataset_id)
+            && !self.plot_capability_for(DatasetId(id), &plot.variable).allows(kind)
+        {
+            self.error = t("error.plot_kind_mismatch", self.locale).into();
+            cx.notify();
+            return;
+        }
         if let Err(err) = self.session.set_plot_kind(kind) {
             self.error = format!("{err:#}").into();
             cx.notify();
@@ -1180,10 +1282,15 @@ impl StudioApp {
         let size = render_img.size(0);
         let w = u32::from(size.width).max(1);
         let h = u32::from(size.height).max(1);
-        let ok = if let Some(rgba) = RgbaImage::from_raw(w, h, bytes.to_vec()) {
+        // RenderImage bytes are BGRA; PNG needs RGBA.
+        let mut rgba_bytes = Vec::with_capacity(bytes.len());
+        for pixel in bytes.as_chunks::<4>().0 {
+            rgba_bytes.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+        let ok = if let Some(rgba) = RgbaImage::from_raw(w, h, rgba_bytes.clone()) {
             rgba.save(&path).is_ok()
         } else {
-            self.session.export_plot_png(bytes, w, h, &path).is_ok()
+            self.session.export_plot_png(&rgba_bytes, w, h, &path).is_ok()
         };
         if ok {
             self.session.set_status(format!(
@@ -1223,16 +1330,6 @@ impl Render for StudioApp {
             .to_string()
             .to_ascii_lowercase();
         let connection_filter = self.connection_filter.clone();
-        type ConnVar = (String, String, String);
-        /// path, display name, format badge, open dataset id, expanded, vars
-        type ConnNode = (
-            PathBuf,
-            String,
-            String,
-            Option<DatasetId>,
-            bool,
-            Vec<ConnVar>,
-        );
         let connections: Vec<ConnNode> = self
             .session
             .connections()
@@ -1286,37 +1383,87 @@ impl Render for StudioApp {
                 let expanded = open_id
                     .map(|id| self.expanded_datasets.contains(&id))
                     .unwrap_or(false);
-                let vars = if let Some(id) = open_id {
+                let meta_rows = if let Some(id) = open_id {
                     if expanded {
-                        self.session
-                            .dataset(id)
-                            .map(|d| {
-                                d.variables()
-                                    .into_iter()
-                                    .map(|v| {
-                                        (
-                                            v.name.clone(),
-                                            v.display_name().to_string(),
-                                            format!(
-                                                "{:?} {}",
-                                                v.shape,
-                                                v.units.clone().unwrap_or_default()
-                                            ),
-                                        )
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default()
+                        self.session.dataset(id).map(|d| {
+                            let mut rows = vec![
+                                (t("meta.format", self.locale), d.format.to_string()),
+                                (t("panel.variables", self.locale), d.variables().len().to_string()),
+                            ];
+                            if let Some(bytes) = d.size_bytes {
+                                rows.push((t("meta.size", self.locale), format_size(bytes)));
+                            }
+                            if let Some(modified) = &d.modified {
+                                rows.push((t("meta.modified", self.locale), modified.clone()));
+                            }
+                            for dim in d.dimensions() {
+                                rows.push((dim.name.clone(), dim.length.to_string()));
+                            }
+                            for (key, value) in d.attributes() {
+                                rows.push((key.clone(), value.as_display()));
+                            }
+                            rows
+                        }).unwrap_or_default()
                     } else {
                         Vec::new()
                     }
                 } else {
                     Vec::new()
                 };
-                (entry.path.clone(), name, format, open_id, expanded, vars)
+                (entry.path.clone(), name, format, open_id, expanded, meta_rows)
             })
             .collect();
         let connections_empty = connections.is_empty();
+        // The right-hand chart selector acts on the active plot, so derive its
+        // options from that plot's variable rather than the sidebar selection.
+        let plot_capability = self
+            .active_tab
+            .and_then(|i| self.tabs.get(i))
+            .and_then(|tab| match tab {
+                ContentTab::Plot { plot_id } => self
+                    .session
+                    .plots()
+                    .iter()
+                    .find(|p| p.id == *plot_id)
+                    .and_then(|p| {
+                        Uuid::parse_str(&p.dataset_id)
+                            .ok()
+                            .map(|u| self.plot_capability_for(DatasetId(u), &p.variable))
+                    }),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.selected_plot_capability());
+        let file_ds = self
+            .active_tab
+            .and_then(|i| self.tabs.get(i))
+            .and_then(|tab| match tab {
+                ContentTab::File { dataset_id } => Some(*dataset_id),
+                _ => None,
+            });
+        let mut file_groups: Vec<String> = Vec::new();
+        let mut file_vars: Vec<VariableMetadata> = Vec::new();
+        let mut file_group: Option<String> = None;
+        if let Some(id) = file_ds
+            && let Some(ds) = self.session.dataset(id)
+        {
+            collect_group_paths(&ds.root, "", &mut file_groups);
+            if file_groups.is_empty() {
+                file_vars = ds.root.variables.clone();
+            } else {
+                let mut chosen = self
+                    .file_group_selection
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_default();
+                if !file_groups.contains(&chosen) {
+                    chosen = file_groups.first().cloned().unwrap_or_default();
+                }
+                file_vars = find_group_by_path(&ds.root, &chosen)
+                    .map(|g| g.variables.clone())
+                    .unwrap_or_default();
+                file_group = Some(chosen);
+            }
+        }
         let plot_image = self.plot_image.clone();
         let status = self.session.status().to_string();
         let error = self.error.clone();
@@ -1396,30 +1543,52 @@ impl Render for StudioApp {
             })
             .child(chrome_bar(locale, empty, &colors, cx))
             .child(workbench(
-                locale,
-                &colors,
-                &connections,
-                connection_filter,
-                selected_ds,
-                selected_path.as_deref(),
-                selected_var.as_deref(),
-                dataset_summary,
-                variable_meta.as_ref(),
-                plot_image,
-                plot_epoch,
-                probe,
-                axis_caption,
-                stats_text,
-                playing,
-                &tabs,
-                active_tab,
-                &plot_titles,
-                active_plot_index,
-                error.clone(),
-                active_plot.as_ref(),
-                &dims,
-                empty,
-                connections_empty,
+                WorkbenchModel {
+                    locale,
+                    colors: &colors,
+                    catalog: CatalogModel {
+                        locale,
+                        colors: &colors,
+                        connections: &connections,
+                        filter: connection_filter,
+                        selected_ds,
+                        selected_path: selected_path.as_deref(),
+                        connections_empty,
+                    },
+                    file: FilePaneModel {
+                        dataset: dataset_summary.clone(),
+                        file_ds,
+                        groups: &file_groups,
+                        selected_group: file_group.clone(),
+                        variables: &file_vars,
+                    },
+                    plot: PlotPaneModel {
+                        image: plot_image,
+                        epoch: plot_epoch,
+                        probe,
+                        axis_caption,
+                        playing,
+                        compare_mode: active_tab
+                            .and_then(|i| tabs.get(i))
+                            .is_some_and(|(tab, _)| matches!(tab, ContentTab::Compare)),
+                        plot_titles: &plot_titles,
+                        active_plot_index,
+                        error: error.clone(),
+                        time_index: active_plot.as_ref().map(|p| p.time_index).unwrap_or(0),
+                    },
+                    inspector: InspectorModel {
+                        variable: variable_meta.as_ref(),
+                        plot: active_plot.as_ref(),
+                        capability: plot_capability,
+                        dims: &dims,
+                        stats_text: stats_text.clone(),
+                    },
+                    tabs: &tabs,
+                    active_tab,
+                    dataset_summary,
+                    active_plot: active_plot.as_ref(),
+                    empty_session: empty,
+                },
                 cx,
             ))
             .child(status_bar(locale, &status, &error, &colors, cx))
@@ -1485,40 +1654,20 @@ fn chrome_bar(
         )
 }
 
-fn workbench(
-    locale: Locale,
-    colors: &ConsoleColors,
-    connections: &[(
-        PathBuf,
-        String,
-        String,
-        Option<DatasetId>,
-        bool,
-        Vec<(String, String, String)>,
-    )],
-    connection_filter: Entity<InputState>,
-    selected_ds: Option<DatasetId>,
-    selected_path: Option<&Path>,
-    selected_var: Option<&str>,
-    dataset_summary: Option<(String, String, String, usize)>,
-    variable_meta: Option<&VariableMetadata>,
-    plot_image: Option<Arc<RenderImage>>,
-    plot_epoch: String,
-    probe: SharedString,
-    axis_caption: SharedString,
-    stats_text: SharedString,
-    playing: bool,
-    tabs: &[(ContentTab, String)],
-    active_tab: Option<usize>,
-    plot_titles: &[(String, String)],
-    active_plot_index: Option<usize>,
-    error: SharedString,
-    active_plot: Option<&plot_core::PlotDocument>,
-    dims: &[(String, DimSel)],
-    empty_session: bool,
-    connections_empty: bool,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
+fn workbench(model: WorkbenchModel<'_>, cx: &mut Context<StudioApp>) -> impl IntoElement {
+    let WorkbenchModel {
+        locale,
+        colors,
+        catalog,
+        file,
+        plot,
+        inspector,
+        tabs,
+        active_tab,
+        dataset_summary,
+        active_plot,
+        empty_session,
+    } = model;
     let active = active_tab.and_then(|i| tabs.get(i).map(|(tab, _)| tab.clone()));
     let crumb = match &active {
         Some(ContentTab::File { .. }) => dataset_summary.as_ref().map(|(name, format, _, n)| {
@@ -1541,17 +1690,7 @@ fn workbench(
         .flex_row()
         .flex_1()
         .min_h_0()
-        .child(catalog_rail(
-            locale,
-            colors,
-            connections,
-            connection_filter,
-            selected_ds,
-            selected_path,
-            selected_var,
-            connections_empty,
-            cx,
-        ))
+        .child(catalog_rail(catalog, cx))
         .child(
             div()
                 .flex()
@@ -1560,7 +1699,7 @@ fn workbench(
                 .min_w_0()
                 .min_h_0()
                 .when(!empty_session, |el| {
-                    el.child(content_tab_bar(locale, colors, tabs, active_tab, cx))
+                    el.child(content_tab_bar(colors, tabs, active_tab, cx))
                         .when_some(crumb, |el, text| {
                             el.child(
                                 div()
@@ -1578,87 +1717,29 @@ fn workbench(
                         })
                 })
                 .child(match active {
-                    Some(ContentTab::File { .. }) => inspect_pane(
-                        locale,
-                        colors,
-                        dataset_summary,
-                        variable_meta,
-                        cx,
-                    )
-                    .into_any_element(),
-                    Some(ContentTab::Plot { .. }) => visualize_pane(
-                        locale,
-                        colors,
-                        plot_image,
-                        plot_epoch,
-                        probe,
-                        axis_caption,
-                        playing,
-                        false,
-                        plot_titles,
-                        active_plot_index,
-                        error,
-                        active_plot.map(|p| p.time_index).unwrap_or(0),
-                        active_plot.map(|p| p.kind),
-                        active_plot.is_some_and(|p| p.style.title.starts_with("speed(")),
-                        cx,
-                    )
-                    .into_any_element(),
-                    Some(ContentTab::Compare) => visualize_pane(
-                        locale,
-                        colors,
-                        plot_image,
-                        plot_epoch,
-                        probe,
-                        axis_caption,
-                        playing,
-                        true,
-                        plot_titles,
-                        active_plot_index,
-                        error,
-                        active_plot.map(|p| p.time_index).unwrap_or(0),
-                        active_plot.map(|p| p.kind),
-                        active_plot.is_some_and(|p| p.style.title.starts_with("speed(")),
-                        cx,
-                    )
-                    .into_any_element(),
+                    Some(ContentTab::File { .. }) => {
+                        inspect_pane(locale, colors, file, cx).into_any_element()
+                    }
+                    Some(ContentTab::Plot { .. }) | Some(ContentTab::Compare) => {
+                        visualize_pane(locale, colors, plot, inspector, cx).into_any_element()
+                    }
                     None if empty_session => home_pane(locale, colors, cx).into_any_element(),
                     None => editor_empty(locale, colors).into_any_element(),
                 }),
         )
-        .when(!empty_session, |el| {
-            el.child(inspector_rail(
-                locale,
-                colors,
-                variable_meta,
-                active_plot,
-                dims,
-                stats_text,
-                cx,
-            ))
-        })
 }
 
-fn catalog_rail(
-    locale: Locale,
-    colors: &ConsoleColors,
-    connections: &[(
-        PathBuf,
-        String,
-        String,
-        Option<DatasetId>,
-        bool,
-        Vec<(String, String, String)>,
-    )],
-    connection_filter: Entity<InputState>,
-    selected_ds: Option<DatasetId>,
-    selected_path: Option<&Path>,
-    selected_var: Option<&str>,
-    connections_empty: bool,
-    cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
+fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl IntoElement {
+    let CatalogModel {
+        locale,
+        colors,
+        connections,
+        filter: connection_filter,
+        selected_ds,
+        selected_path,
+        connections_empty,
+    } = model;
     let app = cx.entity();
-    let has_selection = selected_path.is_some();
     div()
         .flex()
         .flex_col()
@@ -1683,27 +1764,6 @@ fn catalog_rail(
                         .font_semibold()
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
-                .child(div().flex_1())
-                .child(
-                    Button::new("rail-add")
-                        .icon(IconName::Plus)
-                        .ghost()
-                        .tooltip(t("action.open", locale))
-                        .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
-                )
-                .when(has_selection, |el| {
-                    el.child(
-                        Button::new("rail-remove")
-                            .icon(IconName::Delete)
-                            .ghost()
-                            .tooltip(t("action.remove_connection", locale))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(path) = this.selected_connection_path.clone() {
-                                    this.remove_connection_path(&path, cx);
-                                }
-                            })),
-                    )
-                }),
         )
         .child(
             div()
@@ -1724,15 +1784,17 @@ fn catalog_rail(
         })
         .child(
             div()
+                .id("connection-list")
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
                 .p_1()
                 .gap_0p5()
-                .overflow_hidden()
+                .overflow_y_scroll()
+                .overflow_x_hidden()
                 .children(connections.iter().flat_map(
-                    |(path, name, format, open_id, expanded, vars)| {
+                    |(path, name, format, open_id, expanded, meta_rows)| {
                         let path = path.clone();
                         let open_id = *open_id;
                         let expanded = *expanded;
@@ -1829,12 +1891,9 @@ fn catalog_rail(
                                         .cursor_pointer()
                                         .p_0p5()
                                         .opacity(if is_open { 1. } else { 0.35 })
-                                        .on_click(cx.listener({
-                                            let open_id = open_id;
-                                            move |this, _, _, cx| {
-                                                if let Some(id) = open_id {
-                                                    this.toggle_connection_expand(id, cx);
-                                                }
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(id) = open_id {
+                                                this.toggle_connection_expand(id, cx);
                                             }
                                         }))
                                         .child(if expanded {
@@ -1873,6 +1932,7 @@ fn catalog_rail(
                                         })
                                         .child(
                                             Label::new(name.clone())
+                                                .id(ElementId::Name(format!("conn-name-{row_key}").into()))
                                                 .text_sm()
                                                 .font_semibold()
                                                 .text_color(if is_open {
@@ -1882,64 +1942,39 @@ fn catalog_rail(
                                                 }),
                                         )
                                         .child(div().flex_1())
-                                        .child(format_pill(format.clone(), colors)),
+                                        .child(format_pill(format.clone(), colors, &row_key)),
                                 )
                                 .into_any_element(),
                         );
-                        if expanded {
-                            if let Some(id) = open_id {
-                                for (vname, long, shape) in vars {
-                                    let selected_v = selected_var == Some(vname.as_str());
-                                    let name_owned = vname.clone();
-                                    let long = long.clone();
-                                    let shape = shape.clone();
-                                    let vname = vname.clone();
-                                    rows.push(
+                        if expanded && open_id.is_some() && !meta_rows.is_empty() {
+                            rows.push(
+                                div()
+                                    .ml_4()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .py_1()
+                                    .children(meta_rows.iter().enumerate().map(|(i, (key, value))| {
                                         div()
-                                            .id(ElementId::Name(
-                                                format!("var-{id}-{vname}").into(),
-                                            ))
-                                            .ml_4()
-                                            .px_2()
-                                            .py_1()
-                                            .rounded_md()
-                                            .when(selected_v, |el| {
-                                                el.bg(ConsoleColors::to_rgb(colors.accent_soft))
-                                                    .border_l_2()
-                                                    .border_color(colors.accent_rgb())
-                                            })
-                                            .hover(|el| {
-                                                el.bg(
-                                                    ConsoleColors::to_rgb(colors.accent_soft)
-                                                        .opacity(0.45),
-                                                )
-                                            })
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(
-                                                move |this, event: &ClickEvent, _, cx| {
-                                                    this.selected_dataset = Some(id);
-                                                    this.selected_variable =
-                                                        Some(name_owned.clone());
-                                                    if event.click_count() == 2 {
-                                                        this.open_file_tab(id, true, cx);
-                                                    } else {
-                                                        cx.notify();
-                                                    }
-                                                },
-                                            ))
-                                            .child(Label::new(long).text_sm())
+                                            .flex()
+                                            .flex_row()
+                                            .gap_1()
+                                            .px_1()
                                             .child(
-                                                Label::new(format!("{vname}  {shape}"))
+                                                Label::new(format!("{key}:"))
+                                                    .id(ElementId::Name(format!("conn-meta-k-{row_key}-{i}").into()))
                                                     .text_xs()
-                                                    .font_family(SharedString::from("monospace"))
-                                                    .text_color(ConsoleColors::to_rgb(
-                                                        colors.muted,
-                                                    )),
+                                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
                                             )
-                                            .into_any_element(),
-                                    );
-                                }
-                            }
+                                            .child(
+                                                Label::new(value.clone())
+                                                    .id(ElementId::Name(format!("conn-meta-v-{row_key}-{i}").into()))
+                                                    .text_xs()
+                                                    .text_color(ConsoleColors::to_rgb(colors.ink)),
+                                            )
+                                    }))
+                                    .into_any_element(),
+                            );
                         }
                         rows
                     },
@@ -1947,7 +1982,7 @@ fn catalog_rail(
         )
 }
 
-fn format_pill(format: String, colors: &ConsoleColors) -> impl IntoElement {
+fn format_pill(format: String, colors: &ConsoleColors, id: &str) -> impl IntoElement {
     div()
         .px_1p5()
         .py_0p5()
@@ -1955,6 +1990,7 @@ fn format_pill(format: String, colors: &ConsoleColors) -> impl IntoElement {
         .bg(ConsoleColors::to_rgb(colors.accent_soft))
         .child(
             Label::new(format)
+                .id(ElementId::Name(format!("pill-{id}").into()))
                 .text_xs()
                 .font_semibold()
                 .text_color(colors.accent_rgb()),
@@ -1969,14 +2005,25 @@ fn rail_label(title: String, colors: &ConsoleColors) -> impl IntoElement {
         .border_color(rgb(0x000000).opacity(0.06))
         .child(
             Label::new(title.to_ascii_uppercase())
+                .id(ElementId::Name(format!("rail-title-{title}").into()))
                 .text_xs()
                 .font_semibold()
                 .text_color(ConsoleColors::to_rgb(colors.muted)),
         )
 }
 
+/// Keep tab labels short; the full text is available through the tooltip.
+fn compact_tab_label(title: &str) -> String {
+    const MAX_CHARS: usize = 18;
+    if title.chars().count() <= MAX_CHARS {
+        return title.to_string();
+    }
+    let mut short: String = title.chars().take(MAX_CHARS - 1).collect();
+    short.push('…');
+    short
+}
+
 fn content_tab_bar(
-    locale: Locale,
     colors: &ConsoleColors,
     tabs: &[(ContentTab, String)],
     active_tab: Option<usize>,
@@ -1994,14 +2041,18 @@ fn content_tab_bar(
         .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
             div()
+                .id("content-tab-strip")
                 .flex()
                 .flex_row()
                 .flex_1()
                 .min_w_0()
                 .gap_0()
-                .overflow_hidden()
+                .overflow_x_scroll()
+                .overflow_y_hidden()
                 .children(tabs.iter().enumerate().map(|(i, (tab, title))| {
                     let selected = active_tab == Some(i);
+                    let full_title = title.clone();
+                    let short_title = compact_tab_label(title);
                     let icon = match tab {
                         ContentTab::File { .. } => IconName::File,
                         ContentTab::Plot { .. } => IconName::HardDrive,
@@ -2016,7 +2067,11 @@ fn content_tab_bar(
                         .px_3()
                         .py_1p5()
                         .max_w(px(240.))
+                        .flex_shrink_0()
                         .cursor_pointer()
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(full_title.clone()).build(window, cx)
+                        })
                         .border_r_1()
                         .border_color(cx.theme().border)
                         .when(selected, |el| {
@@ -2034,9 +2089,16 @@ fn content_tab_bar(
                         }))
                         .child(icon)
                         .child(
-                            Label::new(title.clone())
-                                .text_sm()
-                                .when(selected, |l| l.font_semibold()),
+                            div()
+                                .min_w_0()
+                                .max_w(px(180.))
+                                .overflow_hidden()
+                                .child(
+                                    Label::new(short_title)
+                                        .id(ElementId::Name(format!("tab-label-{i}").into()))
+                                        .text_sm()
+                                        .when(selected, |l| l.font_semibold()),
+                                ),
                         )
                         .child(
                             Button::new(format!("close-tab-{i}"))
@@ -2047,12 +2109,6 @@ fn content_tab_bar(
                                 })),
                         )
                 })),
-        )
-        .child(
-            Button::new("open-compare-tab")
-                .label(t("action.compare", locale))
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
         )
 }
 
@@ -2178,10 +2234,16 @@ fn editor_empty(locale: Locale, colors: &ConsoleColors) -> impl IntoElement {
 fn inspect_pane(
     locale: Locale,
     colors: &ConsoleColors,
-    dataset: Option<(String, String, String, usize)>,
-    variable: Option<&VariableMetadata>,
+    model: FilePaneModel<'_>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let FilePaneModel {
+        dataset,
+        file_ds,
+        groups,
+        selected_group,
+        variables,
+    } = model;
     div()
         .flex()
         .flex_col()
@@ -2190,71 +2252,13 @@ fn inspect_pane(
         .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
             div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_1()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .bg(ConsoleColors::to_rgb(colors.panel))
-                .child(
-                    Label::new(t("panel.plot", locale))
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(
-                    Button::new("file-heatmap")
-                        .label(t("action.heatmap", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.plot_selected(PlotKind::Heatmap, cx)
-                        })),
-                )
-                .child(
-                    Button::new("file-line")
-                        .label(t("action.line", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.plot_selected(PlotKind::Line, cx)
-                        })),
-                )
-                .child(
-                    Button::new("file-scatter")
-                        .label(t("action.scatter", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.plot_selected(PlotKind::Scatter, cx)
-                        })),
-                )
-                .child(
-                    Button::new("file-contour")
-                        .label(t("action.contour", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.plot_contour(cx))),
-                )
-                .child(
-                    Button::new("file-vector")
-                        .label(t("action.vector", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.plot_vector_speed(cx))),
-                )
-                .child(
-                    Button::new("file-compare")
-                        .label(t("action.compare", locale))
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
-                ),
-        )
-        .child(
-            div()
+                .id("file-tab-scroll")
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
+                .overflow_y_scroll()
+                .overflow_x_hidden()
                 .p_5()
                 .gap_4()
                 .child(
@@ -2263,61 +2267,264 @@ fn inspect_pane(
                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                 )
                 .child(match dataset {
-            None => div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .child(
-                    Label::new(t("browse.empty", locale))
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .into_any_element(),
-            Some((name, format, source, n_vars)) => div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(meta_sheet(
-                    t("panel.dataset_info", locale),
-                    vec![
-                        (t("meta.name", locale), name),
-                        (t("meta.format", locale), format),
-                        (t("meta.path", locale), source),
-                        (t("panel.variables", locale), n_vars.to_string()),
-                    ],
-                    locale,
-                    colors,
-                    cx,
-                ))
-                .child(match variable {
-                    Some(v) => meta_sheet(
-                        t("panel.variable_info", locale),
-                        vec![
-                            (t("meta.name", locale), v.name.clone()),
-                            (
-                                t("meta.dtype", locale),
-                                v.dtype.to_string(),
-                            ),
-                            (t("meta.shape", locale), format!("{:?}", v.shape)),
-                            (
-                                t("meta.units", locale),
-                                v.units.clone().unwrap_or_else(|| "—".into()),
-                            ),
-                            (t("meta.dims", locale), v.dimensions.join(", ")),
-                            (t("meta.fill", locale), format!("{:?}", v.fill_value)),
-                            (t("meta.scale", locale), format!("{:?}", v.scale_factor)),
-                            (t("meta.offset", locale), format!("{:?}", v.add_offset)),
-                        ],
-                        locale,
-                        colors,
-                        cx,
-                    )
-                    .into_any_element(),
-                    None => div().into_any_element(),
-                })
-                .into_any_element(),
+                    None => div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Label::new(t("browse.empty", locale))
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .into_any_element(),
+                    Some((name, format, source, n_vars)) => div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(meta_sheet(
+                            t("panel.dataset_info", locale),
+                            vec![
+                                (t("meta.name", locale), name),
+                                (t("meta.format", locale), format),
+                                (t("meta.path", locale), source),
+                                (t("panel.variables", locale), n_vars.to_string()),
+                            ],
+                            locale,
+                            colors,
+                            cx,
+                        ))
+                        .when(!groups.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Label::new(t("panel.groups", locale))
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    )
+                                    .children(groups.iter().map(|group| {
+                                        let group = group.clone();
+                                        let active = selected_group.as_deref() == Some(group.as_str());
+                                        Button::new(format!("file-group-{group}"))
+                                            .label(group.clone())
+                                            .when(active, |b| b.primary())
+                                            .when(!active, |b| b.ghost())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(ds) = file_ds {
+                                                    this.file_group_selection
+                                                        .insert(ds, group.clone());
+                                                    cx.notify();
+                                                }
+                                            }))
+                                    })),
+                            )
+                        })
+                        .children(variables.iter().map(|var| {
+                            variable_card(var, file_ds, locale, colors, cx)
+                        }))
+                        .into_any_element(),
                 }),
         )
+}
+
+fn collect_group_paths(group: &GroupNode, prefix: &str, out: &mut Vec<String>) {
+    for child in &group.groups {
+        let path = if prefix.is_empty() {
+            child.name.clone()
+        } else {
+            format!("{prefix}/{}", child.name)
+        };
+        out.push(path.clone());
+        collect_group_paths(child, &path, out);
+    }
+}
+
+fn find_group_by_path<'a>(group: &'a GroupNode, path: &str) -> Option<&'a GroupNode> {
+    if path.is_empty() {
+        return Some(group);
+    }
+    let (head, rest) = path.split_once('/').unwrap_or((path, ""));
+    let child = group.groups.iter().find(|g| g.name == head)?;
+    if rest.is_empty() {
+        Some(child)
+    } else {
+        find_group_by_path(child, rest)
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+/// One card per variable in the File tab, with copy-all and a plot action.
+fn copyable_rows(
+    rows: Vec<(String, String)>,
+    id_prefix: &str,
+    locale: Locale,
+    colors: &ConsoleColors,
+    cx: &mut Context<StudioApp>,
+) -> Vec<AnyElement> {
+    let app = cx.entity();
+    let status = t("status.copied", locale);
+    rows.into_iter()
+        .enumerate()
+        .map(|(i, (k, v))| {
+            let copy_value = v.clone();
+            let row_id = format!("{id_prefix}-{i}");
+            let app = app.clone();
+            let status = status.clone();
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .py_2()
+                .when(i % 2 == 1, |el| {
+                    el.bg(ConsoleColors::to_rgb(colors.canvas).opacity(0.55))
+                })
+                .child(
+                    Label::new(k)
+                        .id(ElementId::Name(format!("{id_prefix}-k-{i}").into()))
+                        .text_xs()
+                        .w(px(110.))
+                        .text_color(ConsoleColors::to_rgb(colors.muted)),
+                )
+                .child(
+                    Label::new(v)
+                        .id(ElementId::Name(format!("{id_prefix}-v-{i}").into()))
+                        .text_sm()
+                        .font_family(SharedString::from("monospace"))
+                        .flex_1(),
+                )
+                .child(
+                    Clipboard::new(row_id)
+                        .value(copy_value)
+                        .tooltip(t("action.copy", locale))
+                        .on_copied(move |_, _, cx| {
+                            app.update(cx, |this, cx| {
+                                this.session.set_status(status.clone());
+                                cx.notify();
+                            });
+                        }),
+                )
+                .into_any_element()
+        })
+        .collect()
+}
+
+fn variable_card(
+    var: &VariableMetadata,
+    file_ds: Option<DatasetId>,
+    locale: Locale,
+    colors: &ConsoleColors,
+    cx: &mut Context<StudioApp>,
+) -> AnyElement {
+    let rows: Vec<(String, String)> = vec![
+        (t("meta.name", locale), var.name.clone()),
+        (t("meta.dtype", locale), var.dtype.to_string()),
+        (t("meta.shape", locale), format!("{:?}", var.shape)),
+        (
+            t("meta.units", locale),
+            var.units.clone().unwrap_or_else(|| "—".into()),
+        ),
+        (t("meta.dims", locale), var.dimensions.join(", ")),
+        (t("meta.fill", locale), format!("{:?}", var.fill_value)),
+        (t("meta.scale", locale), format!("{:?}", var.scale_factor)),
+        (t("meta.offset", locale), format!("{:?}", var.add_offset)),
+    ];
+    let all_text = rows
+        .iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let app = cx.entity();
+    let status = t("status.copied", locale);
+    let var_name = var.name.clone();
+    let card_id = var.name.clone();
+
+    let ds_key = file_ds.map(|d| d.to_string()).unwrap_or_default();
+    let selection = default_plot_selection(&ds_key, var);
+    let result = selection.result_kind(var).ok();
+    let (kind, can_plot) = match result {
+        Some(SliceResultKind::Series1D) => (PlotKind::Line, true),
+        Some(SliceResultKind::Field2D | SliceResultKind::VolumeND) => (PlotKind::Heatmap, true),
+        _ => (PlotKind::Line, false),
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .rounded_xl()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(ConsoleColors::to_rgb(colors.panel))
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(ConsoleColors::to_rgb(colors.accent_soft).opacity(0.45))
+                .child(
+                    Label::new(var.display_name().to_string())
+                        .id(ElementId::Name(format!("var-title-{card_id}").into()))
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(colors.accent_rgb()),
+                )
+                .child(div().flex_1())
+                .child({
+                    let app = app.clone();
+                    let status = status.clone();
+                    Clipboard::new(format!("copy-all-var-{card_id}"))
+                        .label(t("action.copy_all", locale))
+                        .tooltip(t("action.copy_all", locale))
+                        .value(all_text)
+                        .on_copied(move |_, _, cx| {
+                            app.update(cx, |this, cx| {
+                                this.session.set_status(status.clone());
+                                cx.notify();
+                            });
+                        })
+                })
+                .child({
+                    let var_name = var_name.clone();
+                    Button::new(format!("plot-var-{card_id}"))
+                        .label(t("action.plot", locale))
+                        .primary()
+                        .disabled(!can_plot)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(ds) = file_ds {
+                                this.plot_variable(ds, var_name.clone(), kind, cx);
+                            }
+                        }))
+                }),
+        )
+        .children(copyable_rows(
+            rows,
+            &format!("copy-row-var-{card_id}"),
+            locale,
+            colors,
+            cx,
+        ))
+        .into_any_element()
 }
 
 fn meta_sheet(
@@ -2377,64 +2584,35 @@ fn meta_sheet(
                         })
                 }),
         )
-        .children(rows.into_iter().enumerate().map(|(i, (k, v))| {
-            let copy_value = v.clone();
-            let row_id = format!("copy-row-{sheet_id}-{k}-{i}");
-            let app = app.clone();
-            let status = copied_status.clone();
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_3()
-                .px_4()
-                .py_2()
-                .when(i % 2 == 1, |el| {
-                    el.bg(ConsoleColors::to_rgb(colors.canvas).opacity(0.55))
-                })
-                .child(
-                    Label::new(k)
-                        .text_xs()
-                        .w(px(110.))
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
-                .child(
-                    Label::new(v)
-                        .text_sm()
-                        .font_family(SharedString::from("monospace"))
-                        .flex_1(),
-                )
-                .child(
-                    Clipboard::new(row_id)
-                        .value(copy_value)
-                        .tooltip(t("action.copy", locale))
-                        .on_copied(move |_, _, cx| {
-                            app.update(cx, |this, cx| {
-                                this.session.set_status(status.clone());
-                                cx.notify();
-                            });
-                        }),
-                )
-        }))
+        .children(copyable_rows(
+            rows,
+            &format!("copy-row-{sheet_id}"),
+            locale,
+            colors,
+            cx,
+        ))
 }
 
 fn visualize_pane(
     locale: Locale,
     colors: &ConsoleColors,
-    plot_image: Option<Arc<RenderImage>>,
-    plot_epoch: String,
-    probe: SharedString,
-    axis_caption: SharedString,
-    playing: bool,
-    compare_mode: bool,
-    plot_titles: &[(String, String)],
-    active_plot_index: Option<usize>,
-    error: SharedString,
-    time_index: usize,
-    active_kind: Option<PlotKind>,
-    vector_selected: bool,
+    model: PlotPaneModel<'_>,
+    inspector: InspectorModel<'_>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let PlotPaneModel {
+        image: plot_image,
+        epoch: plot_epoch,
+        probe,
+        axis_caption,
+        playing,
+        compare_mode,
+        plot_titles,
+        active_plot_index,
+        error,
+        time_index,
+    } = model;
+    let has_plot = inspector.plot.is_some();
     let app = cx.entity();
     let has_error = !error.is_empty();
     let time_badge = format!("{} t={}", t("plot.time_label", locale), time_index);
@@ -2443,20 +2621,20 @@ fn visualize_pane(
     } else {
         t("action.play", locale)
     };
-    let kind_selected = |want: PlotKind| -> bool {
-        !vector_selected && active_kind == Some(want)
-    };
-    let sel_heatmap = kind_selected(PlotKind::Heatmap);
-    let sel_line = kind_selected(PlotKind::Line);
-    let sel_scatter = kind_selected(PlotKind::Scatter);
-    let sel_contour = kind_selected(PlotKind::Contour);
     div()
         .flex()
-        .flex_col()
+        .flex_row()
         .flex_1()
         .min_h_0()
         .bg(ConsoleColors::to_rgb(colors.canvas))
         .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
             div()
                 .flex()
                 .flex_col()
@@ -2471,61 +2649,30 @@ fn visualize_pane(
                         .items_center()
                         .gap_1()
                         .px_3()
-                        .pt_2()
-                        .pb_1()
+                        .pt_1()
+                        .pb_2()
+                        .child(div().flex_1())
                         .child(
-                            Label::new(t("panel.plot", locale))
+                            Button::new("time-prev")
+                                .label(t("action.time_prev", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
+                        )
+                        .child(
+                            Label::new(time_badge)
                                 .text_xs()
-                                .font_semibold()
+                                .font_family(SharedString::from("monospace"))
                                 .text_color(ConsoleColors::to_rgb(colors.muted)),
                         )
                         .child(
-                            Button::new("heatmap")
-                                .label(t("action.heatmap", locale))
-                                .when(sel_heatmap, |b| b.primary())
-                                .when(!sel_heatmap, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.plot_selected(PlotKind::Heatmap, cx)
-                                })),
+                            Button::new("time-next")
+                                .label(t("action.time_next", locale))
+                                .on_click(cx.listener(|this, _, _, cx| this.step_time(1, cx))),
                         )
                         .child(
-                            Button::new("line")
-                                .label(t("action.line", locale))
-                                .when(sel_line, |b| b.primary())
-                                .when(!sel_line, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.plot_selected(PlotKind::Line, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("scatter")
-                                .label(t("action.scatter", locale))
-                                .when(sel_scatter, |b| b.primary())
-                                .when(!sel_scatter, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.plot_selected(PlotKind::Scatter, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("contour")
-                                .label(t("action.contour", locale))
-                                .when(sel_contour, |b| b.primary())
-                                .when(!sel_contour, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| this.plot_contour(cx))),
-                        )
-                        .child(
-                            Button::new("vector")
-                                .label(t("action.vector", locale))
-                                .when(vector_selected, |b| b.primary())
-                                .when(!vector_selected, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| this.plot_vector_speed(cx))),
-                        )
-                        .child(
-                            Button::new("compare")
-                                .label(t("action.compare", locale))
-                                .when(compare_mode, |b| b.primary())
-                                .when(!compare_mode, |b| b.ghost())
-                                .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
+                            Button::new("time-play")
+                                .label(play_label)
+                                .when(playing, |b| b.primary())
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                         )
                         .child(
                             Button::new("export")
@@ -2553,46 +2700,6 @@ fn visualize_pane(
                                         )
                                     }
                                 }),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
-                        .px_3()
-                        .pt_1()
-                        .pb_2()
-                        .child(
-                            Button::new("view-reset")
-                                .label(t("action.reset_view", locale))
-                                .ghost()
-                                .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
-                        )
-                        .child(div().flex_1())
-                        .child(
-                            Button::new("time-prev")
-                                .label(t("action.time_prev", locale))
-                                .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
-                        )
-                        .child(
-                            Label::new(time_badge)
-                                .text_xs()
-                                .font_family(SharedString::from("monospace"))
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        )
-                        .child(
-                            Button::new("time-next")
-                                .label(t("action.time_next", locale))
-                                .on_click(cx.listener(|this, _, _, cx| this.step_time(1, cx))),
-                        )
-                        .child(
-                            Button::new("time-play")
-                                .label(play_label)
-                                .when(playing, |b| b.primary())
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                         ),
                 ),
         )
@@ -2626,13 +2733,12 @@ fn visualize_pane(
                                     .when(!selected, |b| b.ghost())
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.session.set_active_plot(i);
-                                        if let Some(p) = this.session.active_plot() {
-                                            if let Ok(u) = Uuid::parse_str(&p.dataset_id) {
-                                                this.selected_dataset = Some(DatasetId(u));
-                                                this.selected_variable = Some(p.variable.clone());
-                                            }
+                                        if let Some(p) = this.session.active_plot()
+                                            && let Ok(u) = Uuid::parse_str(&p.dataset_id)
+                                        {
+                                            this.selected_dataset = Some(DatasetId(u));
+                                            this.selected_variable = Some(p.variable.clone());
                                         }
-                                        this.interaction.view = None;
                                         this.rebuild_plot(cx);
                                     }))
                             })),
@@ -2686,28 +2792,9 @@ fn visualize_pane(
                                         .clamp(0.0, 1.0);
                                     let v = (f32::from(pos.y) / f32::from(size.height).max(1.0))
                                         .clamp(0.0, 1.0);
-                                    if event.dragging() {
-                                        // Coarse pan while dragging with left button.
-                                        this.pan_plot(-0.01, 0.01, cx);
-                                    } else {
-                                        this.probe_at_norm(u, v, cx);
-                                    }
-                                }))
-                                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                                    let dy = match event.delta {
-                                        ScrollDelta::Pixels(p) => f32::from(p.y),
-                                        ScrollDelta::Lines(l) => l.y,
-                                    };
-                                    let factor: f64 = if dy < 0.0 {
-                                        0.9
-                                    } else if dy > 0.0 {
-                                        1.1
-                                    } else {
-                                        1.0
-                                    };
-                                    if (factor - 1.0).abs() > f64::EPSILON {
-                                        this.zoom_plot(factor, 0.5, 0.5, cx);
-                                    }
+                                    // Hover and left-drag both probe only; the plot
+                                    // view must not shift while the mouse moves.
+                                    this.probe_at_norm(u, v, cx);
                                 }))
                                 .child(match plot_image {
                                     Some(image) => gpui_kit::img(image)
@@ -2749,10 +2836,14 @@ fn visualize_pane(
                         )
                         .child(
                             div()
+                                .h(px(28.))
+                                .flex()
+                                .flex_row()
+                                .items_center()
                                 .px_3()
-                                .py_2()
                                 .border_t_1()
                                 .border_color(cx.theme().border)
+                                .overflow_hidden()
                                 .child(
                                     Label::new(probe)
                                         .text_xs()
@@ -2762,26 +2853,34 @@ fn visualize_pane(
                         ),
                 ),
         )
-        .when(has_error, |el| {
-            el.child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .bg(rgb(0x3B1111))
-                    .child(Label::new(error).text_xs().text_color(rgb(0xFFB4B4))),
-            )
+                .when(has_error, |el| {
+                    el.child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .bg(rgb(0x3B1111))
+                            .child(Label::new(error).text_xs().text_color(rgb(0xFFB4B4))),
+                    )
+                }),
+        )
+        .when(!compare_mode && has_plot, |el| {
+            el.child(plot_inspector_panel(locale, colors, inspector, cx))
         })
 }
 
-fn inspector_rail(
+fn plot_inspector_panel(
     locale: Locale,
     colors: &ConsoleColors,
-    variable: Option<&VariableMetadata>,
-    plot: Option<&plot_core::PlotDocument>,
-    dims: &[(String, DimSel)],
-    stats_text: SharedString,
+    model: InspectorModel<'_>,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let InspectorModel {
+        variable,
+        plot,
+        capability: plot_capability,
+        dims,
+        stats_text,
+    } = model;
     let dim_lens: Vec<(String, usize)> = variable
         .map(|v| {
             v.dimensions
@@ -2797,6 +2896,24 @@ fn inspector_rail(
         .map(|p| p.style.colormap.clone())
         .unwrap_or_else(|| "viridis".into());
     let current_kind = plot.map(|p| p.kind);
+    let is_vector = plot.is_some_and(|p| p.style.title.starts_with("speed("));
+    let app = cx.entity();
+    let type_label = if is_vector {
+        t("action.vector", locale)
+    } else {
+        match current_kind {
+            Some(PlotKind::Line) => t("action.line", locale),
+            Some(PlotKind::Scatter) => t("action.scatter", locale),
+            Some(PlotKind::Heatmap) => t("action.heatmap", locale),
+            Some(PlotKind::Contour) => t("action.contour", locale),
+            None => t("plot.type", locale),
+        }
+    };
+    let cmap_label = CURATED_COLORMAPS
+        .iter()
+        .find(|(id, _)| *id == current_cmap)
+        .map(|(_, label)| (*label).to_string())
+        .unwrap_or_else(|| current_cmap.clone());
     let free_axis = plot
         .and_then(|p| p.x_dim.clone())
         .or_else(|| {
@@ -2811,11 +2928,13 @@ fn inspector_rail(
     );
 
     div()
+        .id("inspector-rail")
         .flex()
         .flex_col()
         .w(px(300.))
         .min_h_0()
-        .overflow_hidden()
+        .overflow_y_scroll()
+        .overflow_x_hidden()
         .border_l_1()
         .border_color(cx.theme().border)
         .bg(ConsoleColors::to_rgb(colors.panel))
@@ -2840,8 +2959,10 @@ fn inspector_rail(
                     })
                     .unwrap_or_else(|| vec![t("none", locale)])
                     .into_iter()
-                    .map(|line| {
+                    .enumerate()
+                    .map(|(i, line)| {
                         Label::new(line)
+                            .id(ElementId::Name(format!("inspector-meta-{i}").into()))
                             .text_xs()
                             .font_family(SharedString::from("monospace"))
                     }),
@@ -2860,52 +2981,101 @@ fn inspector_rail(
                 .text_color(ConsoleColors::to_rgb(colors.muted)),
             ),
         )
+        .when(plot.is_some(), |el| {
+            el.child(rail_label(t("panel.plot", locale), colors)).child(
+                div().p_3().child(
+                    Button::new("chart-type")
+                        .label(type_label.clone())
+                        .dropdown_caret(true)
+                        .dropdown_menu({
+                            let app = app.clone();
+                            move |menu, _, _| {
+                                let mut menu = menu;
+                                if plot_capability.one_d {
+                                    menu = menu
+                                        .item(
+                                            PopupMenuItem::new(t("action.line", locale)).on_click({
+                                                let app = app.clone();
+                                                move |_, _, cx| {
+                                                    app.update(cx, |this, cx| {
+                                                        this.set_plot_kind(PlotKind::Line, cx);
+                                                    });
+                                                }
+                                            }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(t("action.scatter", locale))
+                                                .on_click({
+                                                    let app = app.clone();
+                                                    move |_, _, cx| {
+                                                        app.update(cx, |this, cx| {
+                                                            this.set_plot_kind(PlotKind::Scatter, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        );
+                                }
+                                if plot_capability.two_d {
+                                    menu = menu
+                                        .item(
+                                            PopupMenuItem::new(t("action.heatmap", locale))
+                                                .on_click({
+                                                    let app = app.clone();
+                                                    move |_, _, cx| {
+                                                        app.update(cx, |this, cx| {
+                                                            this.set_plot_kind(PlotKind::Heatmap, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(t("action.contour", locale))
+                                                .on_click({
+                                                    let app = app.clone();
+                                                    move |_, _, cx| {
+                                                        app.update(cx, |this, cx| {
+                                                            this.set_plot_kind(PlotKind::Contour, cx);
+                                                        });
+                                                    }
+                                                }),
+                                        );
+                                }
+                                menu
+                            }
+                        }),
+                ),
+            )
+        })
         .when(is_heatmap, |el| {
             el.child(rail_label(t("plot.colormap", locale), colors)).child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_1()
-                    .p_3()
-                    .children(CURATED_COLORMAPS.iter().map(|(id, label)| {
-                        let id = (*id).to_string();
-                        let selected = current_cmap == id;
-                        Button::new(format!("cmap-{id}"))
-                            .label(*label)
-                            .when(selected, |b| b.primary())
-                            .when(!selected, |b| b.ghost())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_colormap(&id, cx);
-                            }))
-                    })),
+                div().p_3().child(
+                    Button::new("colormap-select")
+                        .label(cmap_label.clone())
+                        .dropdown_caret(true)
+                        .dropdown_menu({
+                            let app = app.clone();
+                            move |menu, _, _| {
+                                let mut menu = menu;
+                                for (id, label) in CURATED_COLORMAPS {
+                                    let id = (*id).to_string();
+                                    let label = *label;
+                                    let app = app.clone();
+                                    menu = menu.item(PopupMenuItem::new(label).on_click(
+                                        move |_, _, cx| {
+                                            app.update(cx, |this, cx| {
+                                                this.set_colormap(&id, cx);
+                                            });
+                                        },
+                                    ));
+                                }
+                                menu
+                            }
+                        }),
+                ),
             )
         })
         .when(is_lineish, |el| {
-            el.child(rail_label(t("plot.type", locale), colors))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap_1()
-                        .p_3()
-                        .child(
-                            Button::new("kind-line")
-                                .label(t("action.line", locale))
-                                .when(current_kind == Some(PlotKind::Line), |b| b.primary())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_plot_kind(PlotKind::Line, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("kind-scatter")
-                                .label(t("action.scatter", locale))
-                                .when(current_kind == Some(PlotKind::Scatter), |b| b.primary())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.set_plot_kind(PlotKind::Scatter, cx);
-                                })),
-                        ),
-                )
+            el
                 .child(rail_label(t("plot.x_axis", locale), colors))
                 .child(
                     div()
@@ -3015,6 +3185,7 @@ fn inspector_rail(
                                         )
                                         .child(
                                             Label::new(format!("{idx}/{len}"))
+                                                .id(ElementId::Name(format!("slice-idx-{name}").into()))
                                                 .text_xs()
                                                 .font_family(SharedString::from("monospace")),
                                         )
