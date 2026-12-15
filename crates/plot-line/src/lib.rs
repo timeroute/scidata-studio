@@ -77,6 +77,12 @@ impl LinePlot {
         } else {
             (xmin, xmax, ymin, ymax)
         };
+        if ![xmin, xmax, ymin, ymax]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return renderer;
+        }
 
         let fb = renderer.framebuffer_mut();
         fb.fill_rect(
@@ -129,11 +135,26 @@ impl LinePlot {
                 continue;
             }
             let x = xs.get(idx).copied().unwrap_or(idx as f64);
+            if !x.is_finite() {
+                prev = None;
+                continue;
+            }
             let px = plot_x0 + ((x - xmin) / xspan) as f32 * (plot_x1 - plot_x0);
             let py = plot_y1 - ((y - ymin) / yspan) as f32 * (plot_y1 - plot_y0);
-            let p = (px as i32, py as i32);
+            let Some(p) = pixel_point(px, py) else {
+                prev = None;
+                continue;
+            };
             if scatter {
-                fb.fill_rect(p.0 - 1, p.1 - 1, p.0 + 2, p.1 + 2, line);
+                // Marker is a 3×3 rect around the point; use saturating math so
+                // extreme zoom / out-of-range casts cannot overflow in debug.
+                fb.fill_rect(
+                    p.0.saturating_sub(1),
+                    p.1.saturating_sub(1),
+                    p.0.saturating_add(2),
+                    p.1.saturating_add(2),
+                    line,
+                );
             } else if let Some(q) = prev {
                 fb.line(q.0, q.1, p.0, p.1, line);
             }
@@ -219,4 +240,69 @@ fn x_values(doc: &PlotDocument, data: &DataArray, len: usize) -> Vec<f64> {
         }
     }
     (0..len).map(|i| i as f64).collect()
+}
+
+/// Map plot-space floats to drawable pixels. Rejects non-finite values and
+/// clamps so marker padding (`±2`) cannot overflow `i32` arithmetic.
+fn pixel_point(px: f32, py: f32) -> Option<(i32, i32)> {
+    if !px.is_finite() || !py.is_finite() {
+        return None;
+    }
+    // Stay well inside i32 so f32 rounding cannot land on i32::MAX/MIN.
+    const LIMIT: f32 = 1_000_000_000.0;
+    let px = px.clamp(-LIMIT, LIMIT);
+    let py = py.clamp(-LIMIT, LIMIT);
+    Some((px as i32, py as i32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use data_core::{CoordinateAxis, DType, DataArray, DataMask, DatasetId, DimensionSelection};
+    use plot_core::{AxisSpec, PlotDocument, PlotKind, PlotStyle};
+
+    #[test]
+    fn scatter_extreme_coords_do_not_overflow() {
+        let id = DatasetId::new();
+        let data = DataArray {
+            dataset_id: id,
+            variable: "v".into(),
+            dtype: DType::F64,
+            shape: vec![4],
+            values: vec![1e30, -1e30, f64::NAN, 0.0],
+            mask: DataMask::all_valid(4),
+            coordinates: vec![CoordinateAxis {
+                name: "x".into(),
+                values: vec![-1e30, 1e30, 0.0, 1.0],
+                units: None,
+            }],
+            units: None,
+            long_name: None,
+        };
+        let doc = PlotDocument {
+            id: "t".into(),
+            kind: PlotKind::Scatter,
+            dataset_id: id.to_string(),
+            variable: "v".into(),
+            selection: DimensionSelection::new(id.to_string(), "v"),
+            x_axis: AxisSpec::auto("x"),
+            y_axis: AxisSpec::auto("y"),
+            style: PlotStyle::default(),
+            time_index: 0,
+            x_dim: Some("x".into()),
+            vmin: None,
+            vmax: None,
+        };
+        let _ = LinePlot::render(&doc, &data, 320, 240);
+    }
+
+    #[test]
+    fn pixel_point_rejects_nan_and_clamps() {
+        assert!(pixel_point(f32::NAN, 0.0).is_none());
+        let (x, y) = pixel_point(1.0e20, -1.0e20).unwrap();
+        assert!(x < i32::MAX - 2);
+        assert!(y > i32::MIN + 2);
+        let _ = x.saturating_add(2);
+        let _ = y.saturating_sub(1);
+    }
 }
