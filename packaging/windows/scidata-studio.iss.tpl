@@ -23,6 +23,7 @@ DisableProgramGroupPage=yes
 LicenseFile=
 OutputDir={#MyOutputDir}
 OutputBaseFilename={#MyOutputBase}
+SetupIconFile=__ICON_ICO__
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -30,8 +31,9 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed={#MyAppArch}
 ArchitecturesInstallIn64BitMode={#MyAppArch}
-UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayIcon={app}\scidata-studio.ico
 VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductName={#MyAppName}
 SetupLogging=yes
 
 [Languages]
@@ -45,9 +47,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#MySourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\scidata-studio.ico"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\scidata-studio.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

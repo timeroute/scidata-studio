@@ -20,6 +20,18 @@ contents:
       mode: 0755
   - src: __DESKTOP__
     dst: /usr/share/applications/scidata-studio.desktop
+  - src: __PKGROOT__/usr/share/pixmaps/scidata-studio.png
+    dst: /usr/share/pixmaps/scidata-studio.png
+  - src: __PKGROOT__/usr/share/icons/hicolor/256x256/apps/scidata-studio.png
+    dst: /usr/share/icons/hicolor/256x256/apps/scidata-studio.png
+  - src: __PKGROOT__/usr/share/icons/hicolor/128x128/apps/scidata-studio.png
+    dst: /usr/share/icons/hicolor/128x128/apps/scidata-studio.png
+  - src: __PKGROOT__/usr/share/icons/hicolor/64x64/apps/scidata-studio.png
+    dst: /usr/share/icons/hicolor/64x64/apps/scidata-studio.png
+  - src: __PKGROOT__/usr/share/icons/hicolor/48x48/apps/scidata-studio.png
+    dst: /usr/share/icons/hicolor/48x48/apps/scidata-studio.png
+  - src: __PKGROOT__/usr/share/icons/hicolor/32x32/apps/scidata-studio.png
+    dst: /usr/share/icons/hicolor/32x32/apps/scidata-studio.png
   - src: __README__
     dst: /usr/share/doc/scidata-studio/README.md
   - src: __README_ZH__

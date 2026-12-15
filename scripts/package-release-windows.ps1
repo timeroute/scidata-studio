@@ -28,6 +28,11 @@ if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
 New-Item -ItemType Directory -Force -Path $Stage | Out-Null
 
 Copy-Item $Exe (Join-Path $Stage "scidata-studio.exe")
+$IconIco = Join-Path $Root "resources\icons\scidata-studio.ico"
+if (-not (Test-Path $IconIco)) {
+  throw "missing icon: $IconIco"
+}
+Copy-Item $IconIco (Join-Path $Stage "scidata-studio.ico")
 Copy-Item (Join-Path $Root "README.md") $Stage -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root "README.zh-CN.md") $Stage -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $Root "CHANGELOG.md") $Stage -ErrorAction SilentlyContinue
@@ -58,6 +63,7 @@ $IssText = $IssText.Replace("__WIN_ARCH__", $WinArch)
 $IssText = $IssText.Replace("__SOURCE_DIR__", $Stage)
 $IssText = $IssText.Replace("__OUTPUT_DIR__", $Dist)
 $IssText = $IssText.Replace("__OUTPUT_BASE__", $OutputBase)
+$IssText = $IssText.Replace("__ICON_ICO__", $IconIco)
 Set-Content -Path $Iss -Value $IssText -Encoding UTF8
 
 $IsccCandidates = @(

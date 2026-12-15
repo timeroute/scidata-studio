@@ -15,6 +15,7 @@
 
 ### 新增
 
+- 应用图标（青绿 S / 数据格点标识），提供 `.icns` / `.ico` / hicolor PNG，并用于安装包与网站 favicon
 - 通过 `.github/workflows/release.yml` 发布多平台安装包：
   - Linux：**`.deb` / `.rpm`**，覆盖 **x86_64（amd64）** 与 **aarch64（arm64）**
   - macOS：Apple Silicon / Intel 的 **`.dmg`**（内含 `.app`）

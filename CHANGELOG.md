@@ -15,6 +15,7 @@ First public GitHub release of the current workbench.
 
 ### Added
 
+- Application icon (teal “S” / data-grid mark) with `.icns` / `.ico` / hicolor PNGs for packaged installers and the website favicon
 - Multi-platform release packages via `.github/workflows/release.yml`:
   - Linux **`.deb` / `.rpm`** for **x86_64 (amd64)** and **aarch64 (arm64)**
   - macOS **`.dmg`** (`.app` inside) for Apple Silicon and Intel

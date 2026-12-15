@@ -35,8 +35,26 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   fi
 
   PKGROOT="$(pwd)/dist/pkgroot"
-  mkdir -p "$PKGROOT/usr/bin"
+  mkdir -p "$PKGROOT/usr/bin" \
+    "$PKGROOT/usr/share/icons/hicolor/256x256/apps" \
+    "$PKGROOT/usr/share/icons/hicolor/128x128/apps" \
+    "$PKGROOT/usr/share/icons/hicolor/64x64/apps" \
+    "$PKGROOT/usr/share/icons/hicolor/48x48/apps" \
+    "$PKGROOT/usr/share/icons/hicolor/32x32/apps" \
+    "$PKGROOT/usr/share/pixmaps"
   install -m 0755 "$BIN" "$PKGROOT/usr/bin/scidata-studio"
+  install -m 0644 resources/icons/scidata-studio-256.png \
+    "$PKGROOT/usr/share/icons/hicolor/256x256/apps/scidata-studio.png"
+  install -m 0644 resources/icons/scidata-studio-128.png \
+    "$PKGROOT/usr/share/icons/hicolor/128x128/apps/scidata-studio.png"
+  install -m 0644 resources/icons/scidata-studio-64.png \
+    "$PKGROOT/usr/share/icons/hicolor/64x64/apps/scidata-studio.png"
+  install -m 0644 resources/icons/scidata-studio-48.png \
+    "$PKGROOT/usr/share/icons/hicolor/48x48/apps/scidata-studio.png"
+  install -m 0644 resources/icons/scidata-studio-32.png \
+    "$PKGROOT/usr/share/icons/hicolor/32x32/apps/scidata-studio.png"
+  install -m 0644 resources/icons/scidata-studio-256.png \
+    "$PKGROOT/usr/share/pixmaps/scidata-studio.png"
 
   DESKTOP="$(pwd)/packaging/linux/scidata-studio.desktop"
   README="$(pwd)/README.md"
@@ -69,6 +87,7 @@ RESOURCES_DIR="${APP}/Contents/Resources"
 
 mkdir -p "$MACOS_DIR" "$FRAMEWORKS_DIR" "$RESOURCES_DIR"
 install -m 0755 "$BIN" "${MACOS_DIR}/scidata-studio"
+install -m 0644 resources/icons/scidata-studio.icns "${RESOURCES_DIR}/AppIcon.icns"
 
 sed -e "s|__VERSION__|${VERSION}|g" packaging/macos/Info.plist.tpl \
   > "${APP}/Contents/Info.plist"

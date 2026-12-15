@@ -5,6 +5,7 @@ Name=SciData Studio
 GenericName=Scientific Data Visualization
 Comment=Cross-platform scientific data analysis and visualization
 Exec=scidata-studio
+Icon=scidata-studio
 Terminal=false
 Categories=Science;Education;DataVisualization;
 Keywords=NetCDF;HDF5;GRIB;meteorology;visualization;
