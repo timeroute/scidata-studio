@@ -88,6 +88,29 @@ sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 
 Then launch with `scidata-studio`. Packages depend on system NetCDF/HDF5 and a Vulkan ICD (e.g. `mesa-vulkan-drivers`).
 
+### China mirror (Gitee)
+
+Gitee can import the git history but does **not** copy GitHub Release
+attachments. This repo syncs installers with
+`scripts/sync-release-to-gitee.sh` from the release workflow.
+
+Configure on GitHub:
+
+1. Secret: `GITEE_ACCESS_TOKEN` (Gitee PAT with release write access)
+2. Variables: `GITEE_OWNER`, `GITEE_REPO`
+3. Optional variable: `GITEE_TARGET_COMMITISH` (defaults to `master`, then `main`)
+
+One-shot sync for an existing tag:
+
+```bash
+export GITEE_ACCESS_TOKEN=...
+export GITEE_OWNER=your-gitee-user
+export GITEE_REPO=scidata-studio
+export TAG=v0.1.0
+export ASSET_DIR=packages
+./scripts/sync-release-to-gitee.sh
+```
+
 ## Dependencies
 
 ### Rust

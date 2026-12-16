@@ -249,6 +249,9 @@ jobs:
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Resolve tag
         id: ver
         shell: bash
@@ -292,3 +295,35 @@ jobs:
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Gitee imports the git repo but not GitHub Release attachments.
+      # Enable with secret GITEE_ACCESS_TOKEN and vars GITEE_OWNER / GITEE_REPO.
+      - name: Sync installers to Gitee Release
+        env:
+          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_REPO }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          ASSET_DIR: packages
+          TARGET_COMMITISH: ${{ vars.GITEE_TARGET_COMMITISH }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GITEE_ACCESS_TOKEN:-}" ]]; then
+            echo "skip Gitee sync: secret GITEE_ACCESS_TOKEN is not set"
+            exit 0
+          fi
+          if [[ -z "${GITEE_OWNER:-}" || -z "${GITEE_REPO:-}" ]]; then
+            echo "GITEE_OWNER / GITEE_REPO repository variables are required when GITEE_ACCESS_TOKEN is set" >&2
+            exit 1
+          fi
+          curl -fsSL -o /tmp/gh-release.json \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${TAG}" || true
+          if [[ -s /tmp/gh-release.json ]]; then
+            BODY="$(python3 -c 'import json; d=json.load(open("/tmp/gh-release.json")); print(d.get("body") or "")')"
+            NAME="$(python3 -c 'import json; d=json.load(open("/tmp/gh-release.json")); print(d.get("name") or "")')"
+            [[ -n "$BODY" ]] && export RELEASE_BODY="$BODY"
+            [[ -n "$NAME" ]] && export RELEASE_NAME="$NAME"
+          fi
+          bash scripts/sync-release-to-gitee.sh

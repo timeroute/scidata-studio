@@ -88,6 +88,29 @@ sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 
 安装后执行 `scidata-studio`。包会依赖系统 NetCDF/HDF5 以及 Vulkan ICD（如 `mesa-vulkan-drivers`）。
 
+### 国内镜像（Gitee）
+
+Gitee 可以导入 Git 仓库，但不会同步 GitHub Release 附件。本仓库用
+`scripts/sync-release-to-gitee.sh` 在发版 CI 里把安装包挂到 Gitee Release。
+
+在 GitHub 仓库设置中配置：
+
+1. Secret：`GITEE_ACCESS_TOKEN`（Gitee 私人令牌，需仓库 Releases 写权限）
+2. Variables：`GITEE_OWNER`、`GITEE_REPO`（Gitee 上的 owner/仓库名）
+3. 可选 Variables：`GITEE_TARGET_COMMITISH`（默认 `master`，没有则用 `main`）
+
+本地一次性同步已有 tag（例如 v0.1.0）：
+
+```bash
+# 先从 GitHub Release 下好安装包到 packages/
+export GITEE_ACCESS_TOKEN=...
+export GITEE_OWNER=你的Gitee用户名
+export GITEE_REPO=scidata-studio
+export TAG=v0.1.0
+export ASSET_DIR=packages
+./scripts/sync-release-to-gitee.sh
+```
+
 ## 依赖
 
 ### Rust
