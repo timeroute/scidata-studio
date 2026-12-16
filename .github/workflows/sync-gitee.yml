@@ -17,6 +17,8 @@ jobs:
   sync:
     name: Sync to Gitee
     runs-on: ubuntu-latest
+    # Overseas → Gitee is often ~30KB/s; eight ~15–20MB installers can take hours.
+    timeout-minutes: 360
     steps:
       - name: Checkout
         uses: actions/checkout@v4
