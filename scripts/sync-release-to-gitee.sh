@@ -18,9 +18,11 @@
 set -euo pipefail
 
 : "${GITEE_ACCESS_TOKEN:?GITEE_ACCESS_TOKEN is required}"
-: "${GITEE_OWNER:?GITEE_OWNER is required}"
-: "${GITEE_REPO:?GITEE_REPO is required}"
 : "${TAG:?TAG is required}"
+
+# Default mirror: https://gitee.com/chinesejar/scidata-studio
+GITEE_OWNER="${GITEE_OWNER:-chinesejar}"
+GITEE_REPO="${GITEE_REPO:-scidata-studio}"
 
 ASSET_DIR="${ASSET_DIR:-packages}"
 API="https://gitee.com/api/v5"

@@ -90,22 +90,20 @@ Then launch with `scidata-studio`. Packages depend on system NetCDF/HDF5 and a V
 
 ### China mirror (Gitee)
 
-Gitee can import the git history but does **not** copy GitHub Release
-attachments. This repo syncs installers with
-`scripts/sync-release-to-gitee.sh` from the release workflow.
+Mirror: [gitee.com/chinesejar/scidata-studio](https://gitee.com/chinesejar/scidata-studio).
+Gitee can import git history but does **not** copy GitHub Release attachments.
+This repo syncs installers with `scripts/sync-release-to-gitee.sh` from the
+release workflow.
 
-Configure on GitHub:
+Configure on GitHub Settings → Secrets:
 
 1. Secret: `GITEE_ACCESS_TOKEN` (Gitee PAT with release write access)
-2. Variables: `GITEE_OWNER`, `GITEE_REPO`
-3. Optional variable: `GITEE_TARGET_COMMITISH` (defaults to `master`, then `main`)
+2. Optional variables: `GITEE_OWNER` / `GITEE_REPO` (default `chinesejar` / `scidata-studio`)
 
 One-shot sync for an existing tag:
 
 ```bash
 export GITEE_ACCESS_TOKEN=...
-export GITEE_OWNER=your-gitee-user
-export GITEE_REPO=scidata-studio
 export TAG=v0.1.0
 export ASSET_DIR=packages
 ./scripts/sync-release-to-gitee.sh

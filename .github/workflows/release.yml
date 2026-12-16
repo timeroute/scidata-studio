@@ -301,6 +301,7 @@ jobs:
       - name: Sync installers to Gitee Release
         env:
           GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          # Script defaults to chinesejar/scidata-studio when these are empty.
           GITEE_OWNER: ${{ vars.GITEE_OWNER }}
           GITEE_REPO: ${{ vars.GITEE_REPO }}
           TAG: ${{ steps.ver.outputs.tag }}
@@ -312,10 +313,8 @@ jobs:
             echo "skip Gitee sync: secret GITEE_ACCESS_TOKEN is not set"
             exit 0
           fi
-          if [[ -z "${GITEE_OWNER:-}" || -z "${GITEE_REPO:-}" ]]; then
-            echo "GITEE_OWNER / GITEE_REPO repository variables are required when GITEE_ACCESS_TOKEN is set" >&2
-            exit 1
-          fi
+          export GITEE_OWNER="${GITEE_OWNER:-chinesejar}"
+          export GITEE_REPO="${GITEE_REPO:-scidata-studio}"
           curl -fsSL -o /tmp/gh-release.json \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
             -H "Accept: application/vnd.github+json" \

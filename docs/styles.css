@@ -405,27 +405,51 @@ section {
 .download-links {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 0.55rem;
+  align-items: stretch;
+  gap: 0.7rem;
 }
 
-.download-links a {
-  color: var(--accent-deep);
+.download-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.85rem;
+}
+
+.download-item .download-arch {
+  color: var(--ink);
   font-weight: 550;
   font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.download-mirrors {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.85rem;
+  font-size: 0.9rem;
+}
+
+.download-mirrors a {
+  color: var(--accent-deep);
+  font-weight: 550;
   border-bottom: 1px solid transparent;
   transition: border-color 160ms ease, color 160ms ease;
 }
 
-.download-links a:hover {
+.download-mirrors a:hover {
   color: var(--ink);
   border-bottom-color: rgba(15, 118, 110, 0.45);
 }
 
-.download-arch {
+.download-mirrors .mirror-cn {
+  color: var(--accent-deep);
+}
+
+.download-mirrors .mirror-gh {
   color: var(--muted);
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .download-foot {
