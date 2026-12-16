@@ -1,0 +1,58 @@
+name: Sync Gitee Release
+
+# One-shot / re-sync installers from an existing GitHub Release to Gitee.
+# Does not rebuild packages. Requires repository secret GITEE_ACCESS_TOKEN.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to mirror (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: Sync to Gitee
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --dir packages \
+            --pattern '*.deb' \
+            --pattern '*.rpm' \
+            --pattern '*.dmg' \
+            --pattern '*-setup.exe'
+          find packages -type f | sort
+          test "$(find packages -type f | wc -l)" -gt 0
+
+      - name: Upload to Gitee Release
+        env:
+          GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_ACCESS_TOKEN }}
+          GITEE_OWNER: ${{ vars.GITEE_OWNER }}
+          GITEE_REPO: ${{ vars.GITEE_REPO }}
+          TAG: ${{ inputs.tag }}
+          ASSET_DIR: packages
+          TARGET_COMMITISH: ${{ vars.GITEE_TARGET_COMMITISH }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GITEE_ACCESS_TOKEN:-}" ]]; then
+            echo "Missing repository secret GITEE_ACCESS_TOKEN" >&2
+            exit 1
+          fi
+          export GITEE_OWNER="${GITEE_OWNER:-chinesejar}"
+          export GITEE_REPO="${GITEE_REPO:-scidata-studio}"
+          chmod +x scripts/sync-release-to-gitee.sh
+          ./scripts/sync-release-to-gitee.sh

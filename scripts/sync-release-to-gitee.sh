@@ -3,8 +3,8 @@
 #
 # Required env:
 #   GITEE_ACCESS_TOKEN  personal access token with projects/releases write
-#   GITEE_OWNER         e.g. timeroute
-#   GITEE_REPO          e.g. scidata-studio
+#   GITEE_OWNER         e.g. chinesejar (optional; default chinesejar)
+#   GITEE_REPO          e.g. scidata-studio (optional; default scidata-studio)
 #   TAG                 e.g. v0.1.0
 #
 # Optional:
