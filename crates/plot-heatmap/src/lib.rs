@@ -124,7 +124,16 @@ impl HeatmapPlot {
 
         // Colorbar ticks + labels (y inverted: vmax at top).
         let ticks = build_ticks(vmin, vmax, plot_y1, plot_y0, 5);
-        let tick_color = Rgba::rgb(210, 216, 224);
+        // Pick high-contrast ink against the plot background (light vs dark theme).
+        let bg_luma = (doc.style.background[0] as u16
+            + doc.style.background[1] as u16
+            + doc.style.background[2] as u16)
+            / 3;
+        let tick_color = if bg_luma >= 140 {
+            Rgba::rgb(28, 35, 45)
+        } else {
+            Rgba::rgb(230, 235, 240)
+        };
         for tick in &ticks {
             let y = tick.position.round() as i32;
             fb.line(cb_x1, y, cb_x1 + 5, y, tick_color);
