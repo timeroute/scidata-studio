@@ -459,13 +459,14 @@ impl StudioApp {
                 } else {
                     format!(" · {packing}")
                 };
+                let kind_label = plot_kind_label(&plot, self.locale);
                 if let Some((ny, nx, _)) = array.as_2d() {
                     self.probe_text = format!(
                         "{} · {}×{} · {} · t={} · {range}{units}{pack}",
                         plot.style.title,
                         ny,
                         nx,
-                        plot.kind.as_str(),
+                        kind_label,
                         plot.time_index,
                     )
                     .into();
@@ -484,15 +485,14 @@ impl StudioApp {
                         "{} · len {} · {} · t={} · {units}{pack}",
                         plot.style.title,
                         array.len(),
-                        plot.kind.as_str(),
+                        kind_label,
                         plot.time_index,
                     )
                     .into();
                 }
                 self.session.set_status(format!(
-                    "{} · {} · t={}",
-                    plot.kind.as_str(),
-                    plot.style.title,
+                    "{} · t={}",
+                    plot_tab_label(&plot, self.locale),
                     plot.time_index
                 ));
             }
@@ -2487,12 +2487,17 @@ fn home_pane(
                         ),
                 )
                 .child(
-                    Button::new("home-open")
-                        .label(t("action.open", locale))
-                        .icon(IconName::FolderOpen)
-                        .primary()
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.open_file(window, cx)),
+                    div()
+                        .flex()
+                        .flex_row()
+                        .child(
+                            Button::new("home-open")
+                                .label(t("action.open", locale))
+                                .icon(IconName::FolderOpen)
+                                .primary()
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open_file(window, cx)),
+                                ),
                         ),
                 ),
         )
@@ -3080,7 +3085,7 @@ fn visualize_pane(
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(ConsoleColors::to_rgb(colors.muted))
-                                    .w(px(28.)),
+                                    .w(px(40.)),
                             )
                             .child(
                                 div()
@@ -3115,7 +3120,7 @@ fn visualize_pane(
                                     .text_xs()
                                     .font_semibold()
                                     .text_color(ConsoleColors::to_rgb(colors.muted))
-                                    .w(px(28.)),
+                                    .w(px(40.)),
                             )
                             .child(
                                 div()
