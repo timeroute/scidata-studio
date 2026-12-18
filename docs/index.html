@@ -17,6 +17,10 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="styles.css" />
+    <link rel="alternate" hreflang="en" href="./" />
+    <link rel="alternate" hreflang="zh-CN" href="./zh/" />
+    <link rel="alternate" hreflang="x-default" href="./" />
+    <script src="./lang.js"></script>
   </head>
   <body>
     <header class="site-header">
@@ -30,8 +34,8 @@
           <a href="#gallery">Gallery</a>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
           <div class="lang-switch" aria-label="Language">
-            <a href="./" aria-current="page">EN</a>
-            <a href="./zh/">中文</a>
+            <a href="./" data-lang="en" aria-current="page">EN</a>
+            <a href="./zh/" data-lang="zh">中文</a>
           </div>
         </div>
       </nav>
@@ -358,7 +362,7 @@
         <span>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
           ·
-          <a href="./zh/">中文</a>
+          <a href="./zh/" data-lang="zh">中文</a>
         </span>
       </div>
     </footer>
