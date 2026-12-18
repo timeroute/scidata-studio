@@ -9,7 +9,7 @@ use data_core::{
 };
 use data_processing::{ArrayStats, default_plot_selection};
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode,
+    ActiveTheme, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode, TitleBar,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     input::{Input, InputEvent, InputState},
@@ -1875,6 +1875,15 @@ impl Render for StudioApp {
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_2().border_color(drop_accent).bg(drop_soft)
             })
+            // Client-side titlebar: drag region + min/max/close on Linux Wayland.
+            .child(
+                TitleBar::new().child(
+                    Label::new(APP_NAME)
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(ConsoleColors::to_rgb(colors.ink)),
+                ),
+            )
             .child(chrome_bar(locale, empty, &colors, cx))
             .child(workbench(
                 WorkbenchModel {
@@ -1986,12 +1995,6 @@ fn chrome_bar(
             )
         })
         .child(div().flex_1())
-        .child(
-            Label::new(APP_NAME)
-                .text_xs()
-                .font_semibold()
-                .text_color(ConsoleColors::to_rgb(colors.muted)),
-        )
         .child(
             Button::new("settings")
                 .icon(IconName::Settings)
