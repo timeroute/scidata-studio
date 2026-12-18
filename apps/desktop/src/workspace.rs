@@ -3078,14 +3078,20 @@ fn visualize_pane(
                         div()
                             .flex()
                             .flex_row()
-                            .items_center()
+                            .items_start()
                             .gap_2()
                             .child(
-                                Label::new(t("compare.left", locale))
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(ConsoleColors::to_rgb(colors.muted))
-                                    .w(px(40.)),
+                                div()
+                                    .flex_none()
+                                    .w(px(48.))
+                                    .whitespace_nowrap()
+                                    .pt_1()
+                                    .child(
+                                        Label::new(t("compare.left", locale))
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    ),
                             )
                             .child(
                                 div()
@@ -3094,6 +3100,7 @@ fn visualize_pane(
                                     .flex_wrap()
                                     .gap_1()
                                     .flex_1()
+                                    .min_w_0()
                                     .children(plot_titles.iter().map(|(id, title)| {
                                         let selected = compare_left_id.as_ref() == Some(id);
                                         let id = id.clone();
@@ -3113,14 +3120,20 @@ fn visualize_pane(
                         div()
                             .flex()
                             .flex_row()
-                            .items_center()
+                            .items_start()
                             .gap_2()
                             .child(
-                                Label::new(t("compare.right", locale))
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(ConsoleColors::to_rgb(colors.muted))
-                                    .w(px(40.)),
+                                div()
+                                    .flex_none()
+                                    .w(px(48.))
+                                    .whitespace_nowrap()
+                                    .pt_1()
+                                    .child(
+                                        Label::new(t("compare.right", locale))
+                                            .text_xs()
+                                            .font_semibold()
+                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                    ),
                             )
                             .child(
                                 div()
@@ -3129,6 +3142,7 @@ fn visualize_pane(
                                     .flex_wrap()
                                     .gap_1()
                                     .flex_1()
+                                    .min_w_0()
                                     .children(plot_titles.iter().map(|(id, title)| {
                                         let selected = compare_right_id.as_ref() == Some(id);
                                         let id = id.clone();
