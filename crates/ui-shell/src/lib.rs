@@ -1,8 +1,10 @@
 //! Shared UI shell helpers: branding, locale, and theme preference.
 
 mod i18n;
+mod preferences;
 
 pub use i18n::{LanguagePreference, Locale, ThemePreference, t};
+pub use preferences::UserPreferences;
 
 pub const APP_NAME: &str = "SciData Studio";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

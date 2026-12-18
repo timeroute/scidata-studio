@@ -27,8 +27,8 @@ use plot_line::LinePlot;
 use render_api::PlotRenderer;
 use smallvec::smallvec;
 use ui_shell::{
-    APP_LICENSE, APP_NAME, APP_VERSION, LanguagePreference, Locale, ThemePreference, resolve_locale,
-    t,
+    APP_LICENSE, APP_NAME, APP_VERSION, LanguagePreference, Locale, ThemePreference,
+    UserPreferences, resolve_locale, t,
 };
 use uuid::Uuid;
 
@@ -212,8 +212,9 @@ pub struct StudioApp {
 
 impl StudioApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let language_pref = LanguagePreference::System;
-        let theme_pref = ThemePreference::System;
+        let prefs = UserPreferences::load();
+        let language_pref = prefs.language;
+        let theme_pref = prefs.theme;
         let locale = resolve_locale(language_pref);
 
         let mut session = AppSession::new();
@@ -283,6 +284,7 @@ impl StudioApp {
     fn set_language(&mut self, pref: LanguagePreference, cx: &mut Context<Self>) {
         self.language_pref = pref;
         self.locale = resolve_locale(pref);
+        self.persist_preferences();
         if self.probe_text.is_empty()
             || self.probe_text == t("plot.probe_hint", Locale::En)
             || self.probe_text == t("plot.probe_hint", Locale::Zh)
@@ -297,12 +299,21 @@ impl StudioApp {
 
     fn set_theme(&mut self, pref: ThemePreference, window: &mut Window, cx: &mut Context<Self>) {
         self.theme_pref = pref;
+        self.persist_preferences();
         self.apply_theme(Some(window), cx);
         if self.session.active_plot().is_some() {
             self.rebuild_plot(cx);
         } else {
             cx.notify();
         }
+    }
+
+    fn persist_preferences(&self) {
+        UserPreferences {
+            language: self.language_pref,
+            theme: self.theme_pref,
+        }
+        .save();
     }
 
     fn apply_theme(&self, window: Option<&mut Window>, cx: &mut Context<Self>) {
