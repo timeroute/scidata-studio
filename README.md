@@ -87,11 +87,12 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Linux `.deb` / `.rpm` support **Ubuntu 24.04+** (and recent Fedora). They
-vendor only NetCDF/HDF5 under `/usr/lib/scidata-studio` (built without
-libxml2/DAP so the package stays small) and do not hard-depend on
-distro-specific `libnetcdfNN` / `libxml2` package names. A Vulkan ICD
-(e.g. `mesa-vulkan-drivers`) is recommended.
+Linux `.deb` / `.rpm` support **Ubuntu 24.04+** and **Fedora 40+** (and
+compatible RHEL 9 / derivatives). Both formats vendor only NetCDF/HDF5 under
+`/usr/lib/scidata-studio` (minimal NetCDF without libxml2/DAP) and declare
+**no hard package Requires/Depends** for those libraries — RPM auto-deps are
+disabled too — so SONAME renames on newer distros do not block `dnf`/`apt`
+install. A Vulkan ICD (e.g. `mesa-vulkan-drivers`) is recommended.
 
 Then launch with `scidata-studio`.
 

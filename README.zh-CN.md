@@ -87,10 +87,11 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Linux `.deb` / `.rpm` 支持 **Ubuntu 24.04+**（以及较新的 Fedora）。安装包只把
-NetCDF/HDF5 放进 `/usr/lib/scidata-studio`（构建时关闭 libxml2/DAP，体积更小），
-不硬依赖会随发行版改名的 `libnetcdfNN` / `libxml2`。Vulkan ICD（如
-`mesa-vulkan-drivers`）为推荐依赖。
+Linux `.deb` / `.rpm` 支持 **Ubuntu 24.04+** 与 **Fedora 40+**（以及兼容的
+RHEL 9 / 衍生版）。两种格式都只把 NetCDF/HDF5 放进 `/usr/lib/scidata-studio`
+（精简 NetCDF，无 libxml2/DAP），并且**不写硬性 Depends/Requires**（RPM 也关闭
+了自动依赖扫描），避免新发行版 SONAME 改名导致 `apt`/`dnf` 装不上。Vulkan ICD
+（如 `mesa-vulkan-drivers`）为推荐依赖。
 
 安装后执行 `scidata-studio`。
 

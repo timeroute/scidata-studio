@@ -19,10 +19,10 @@ mkdir -p dist
 rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}" "dist/dmgroot-${ASSET}" \
   "dist/SciData Studio.app"
 
-# Linux packages target Ubuntu 24.04+ / recent Fedora. Bundle only the
-# scientific SONAMEs that drift across that range (libnetcdf.so.19 vs .22).
-# Build against a minimal libnetcdf (no XML/DAP) so we do not also need
-# libxml2/ICU. Desktop + curl/ssl stay on the OS (stable on 24.04+).
+# Linux .deb/.rpm target Ubuntu 24.04+ / Fedora 40+. Bundle only scientific
+# SONAMEs that drift (libnetcdf.so.19 vs .22). Minimal libnetcdf (no XML/DAP)
+# avoids libxml2/ICU. Same payload for both formats; RPM has empty Requires
+# (nfpm disables AutoReqProv). Desktop + curl/ssl stay on the OS.
 linux_should_bundle_lib() {
   case "$1" in
     libnetcdf.so*|libhdf5*.so*|libsz.so*|libaec.so*) return 0 ;;

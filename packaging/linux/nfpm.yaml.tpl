@@ -18,7 +18,7 @@ contents:
     dst: /usr/bin/scidata-studio
     file_info:
       mode: 0755
-  # Vendored NetCDF/HDF5 only (RPATH). Built for Ubuntu 24.04+.
+  # Vendored NetCDF/HDF5 only (RPATH). Ubuntu 24.04+ / Fedora 40+.
   - src: __PKGROOT__/usr/lib/scidata-studio
     dst: /usr/lib/scidata-studio
     type: tree
@@ -40,8 +40,9 @@ contents:
     dst: /usr/share/doc/scidata-studio/README.md
   - src: __README_ZH__
     dst: /usr/share/doc/scidata-studio/README.zh-CN.md
-# No hard Depends on drifting SONAME packages (libnetcdfNN / libxml2-16).
-# Desktop libs and curl/ssl come from Ubuntu 24.04+ / recent Fedora.
+# No hard Depends/Requires on drifting SONAME packages. nfpm's RPM writer
+# also disables AutoReqProv, so ELF NEEDED lines do not become Requires.
+# Desktop libs and curl/ssl come from Ubuntu 24.04+ / Fedora 40+.
 recommends:
   - xdg-desktop-portal
   - mesa-vulkan-drivers

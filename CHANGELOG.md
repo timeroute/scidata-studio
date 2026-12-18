@@ -15,7 +15,7 @@ First public GitHub release of the current workbench.
 
 ### Fixed
 
-- Linux `.deb` / `.rpm` target Ubuntu 24.04+; vendor only NetCDF/HDF5 (minimal NetCDF build without libxml2/DAP) under `/usr/lib/scidata-studio` so installs stay small and avoid renamed distro packages on 26.04
+- Linux `.deb` / `.rpm` target Ubuntu 24.04+ and Fedora 40+; vendor only NetCDF/HDF5 (minimal NetCDF without libxml2/DAP) under `/usr/lib/scidata-studio`, with no hard Depends/Requires (RPM AutoReq disabled)
 
 ### Added
 

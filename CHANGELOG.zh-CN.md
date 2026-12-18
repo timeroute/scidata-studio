@@ -15,7 +15,7 @@
 
 ### 修复
 
-- Linux `.deb` / `.rpm` 以 Ubuntu 24.04+ 为基线；只把精简 NetCDF/HDF5（无 libxml2/DAP）打进 `/usr/lib/scidata-studio`，体积更小且避免 26.04 等发行版改名包导致无法安装
+- Linux `.deb` / `.rpm` 以 Ubuntu 24.04+、Fedora 40+ 为基线；只把精简 NetCDF/HDF5（无 libxml2/DAP）打进 `/usr/lib/scidata-studio`，且无硬性 Depends/Requires（RPM 关闭 AutoReq）
 
 ### 新增
 
