@@ -9,21 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Plot zoom (scroll wheel), Shift-drag pan, and Reset view; colorbar tick labels
-- Dual-pane Compare tab with linked time stepping
-- Geographic coastline basemap on lat/lon heatmaps
-- Vector-speed plots with quiver arrow overlay (U/V)
-- Richer GRIB listing (up to 4096 messages, param/level grouping into time series, lat/lon dims)
-- Multi-file **Concat time** virtual dataset along a shared variable
-
-## [0.1.0] - 2026-12-15
+## [0.1.0] - 2026-12-18
 
 First public GitHub release of the current workbench.
 
 ### Added
 
+- Plot zoom (scroll wheel), Shift-drag pan, and Reset view; colorbar tick labels with stronger contrast
+- Dual-pane Compare tab with linked time stepping; Left|Right picker columns stay side-by-side
+- Geographic coastline basemap on lat/lon heatmaps
+- Vector-speed plots with quiver arrow overlay (U/V)
+- Richer GRIB listing (up to 4096 messages, param/level grouping into time series, lat/lon dims)
+- Multi-file **Concat time** virtual dataset along a shared variable
+- Apache-2.0 `LICENSE` file
 - Application icon (teal “S” / data-grid mark) with `.icns` / `.ico` / hicolor PNGs for packaged installers and the website favicon
 - Multi-platform release packages via `.github/workflows/release.yml`:
   - Linux **`.deb` / `.rpm`** for **x86_64 (amd64)** and **aarch64 (arm64)**
