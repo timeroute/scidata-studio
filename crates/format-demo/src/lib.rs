@@ -394,6 +394,8 @@ fn build_wrf_demo() -> DemoStore {
         size_bytes: Some(vars.values().map(|v| v.values.len() * 8).sum::<usize>() as u64),
         modified: Some(Utc::now().to_rfc3339()),
         root,
+        source_paths: Vec::new(),
+        concat_variable: None,
     };
 
     DemoStore { dataset, vars }

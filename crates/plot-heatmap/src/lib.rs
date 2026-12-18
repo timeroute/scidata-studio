@@ -165,6 +165,40 @@ impl HeatmapPlot {
         renderer
     }
 
+    /// Draw a U/V quiver overlay on an already-rendered heatmap framebuffer.
+    pub fn overlay_vectors(
+        renderer: &mut CpuRenderer,
+        u: &DataArray,
+        v: &DataArray,
+        view: Option<&ViewTransform>,
+    ) {
+        let width = renderer.framebuffer().width as f32;
+        let height = renderer.framebuffer().height as f32;
+        let insets = PlotInsets {
+            right: 88.0,
+            ..PlotInsets::default()
+        };
+        let plot_x0 = insets.left;
+        let plot_y0 = insets.top;
+        let plot_x1 = width - insets.right;
+        let plot_y1 = height - insets.bottom;
+        if plot_x1 <= plot_x0 || plot_y1 <= plot_y0 {
+            return;
+        }
+        let fb = renderer.framebuffer_mut();
+        render_vector_overlay(
+            fb,
+            u,
+            v,
+            view,
+            plot_x0,
+            plot_y0,
+            plot_x1 - plot_x0,
+            plot_y1 - plot_y0,
+            0,
+        );
+    }
+
     /// Probe value at normalized plot coordinates in \[0,1\]×\[0,1\] (top-left origin).
     pub fn probe(data: &DataArray, u: f32, v: f32) -> Option<HeatmapProbe> {
         Self::probe_with_view(data, u, v, None)

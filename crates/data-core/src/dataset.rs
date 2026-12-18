@@ -34,6 +34,8 @@ pub enum DatasetFormat {
     Hdf5,
     Grib,
     Demo,
+    /// Multi-file / derived view (e.g. concat along time). Not opened from a path.
+    Virtual,
     Unknown,
 }
 
@@ -44,6 +46,7 @@ impl DatasetFormat {
             Self::Hdf5 => "HDF5",
             Self::Grib => "GRIB",
             Self::Demo => "Demo",
+            Self::Virtual => "Virtual",
             Self::Unknown => "Unknown",
         }
     }
@@ -164,6 +167,12 @@ pub struct Dataset {
     pub size_bytes: Option<u64>,
     pub modified: Option<String>,
     pub root: GroupNode,
+    /// Paths participating in a virtual multi-file concatenation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_paths: Vec<PathBuf>,
+    /// Variable name concatenated along `time` for [`DatasetFormat::Virtual`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concat_variable: Option<String>,
 }
 
 impl Dataset {

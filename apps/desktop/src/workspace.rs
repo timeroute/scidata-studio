@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use app_core::AppSession;
-use data_core::{DataArray, DatasetId, DimSel, GroupNode, SliceResultKind, VariableMetadata};
+use data_core::{
+    DataArray, DatasetFormat, DatasetId, DimSel, GroupNode, SliceResultKind, VariableMetadata,
+};
 use data_processing::{ArrayStats, default_plot_selection};
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, IconName, StyledExt as _, Theme, ThemeMode,
@@ -146,7 +148,6 @@ struct PlotPaneModel<'a> {
     compare_right_id: Option<String>,
     compare_link_time: bool,
     plot_titles: &'a [(String, String)],
-    active_plot_index: Option<usize>,
     error: SharedString,
     time_index: usize,
 }
@@ -391,7 +392,7 @@ impl StudioApp {
 
                 let (w, h) = self.plot_size;
                 let view = self.interaction.view.as_ref();
-                let rendered = if render_as_line {
+                let mut rendered = if render_as_line {
                     // Keep document kind; temporarily render with line geometry.
                     let mut line_doc = plot.clone();
                     if collapsed_heatmap {
@@ -401,6 +402,11 @@ impl StudioApp {
                 } else {
                     HeatmapPlot::render_with_view(&plot, &array, w, h, view)
                 };
+                if !render_as_line
+                    && let Ok(Some((u_arr, v_arr))) = self.session.load_vector_components(&plot)
+                {
+                    HeatmapPlot::overlay_vectors(&mut rendered, &u_arr, &v_arr, view);
+                }
                 let fb = rendered.framebuffer();
                 // GPUI expects BGRA bytes for RenderImage; feed it B/G/R/A so
                 // the on-screen colors match the framebuffer's intended RGB.
@@ -603,7 +609,15 @@ impl StudioApp {
     fn reset_view(&mut self, cx: &mut Context<Self>) {
         self.interaction.view = None;
         self.pan_last = None;
-        self.rebuild_plot(cx);
+        let in_compare = self
+            .active_tab
+            .and_then(|i| self.tabs.get(i))
+            .is_some_and(|t| matches!(t, ContentTab::Compare));
+        if in_compare {
+            self.rebuild_compare(cx);
+        } else {
+            self.rebuild_plot(cx);
+        }
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -1085,6 +1099,42 @@ impl StudioApp {
         cx.notify();
     }
 
+    /// Concatenate the selected variable across all currently open files along time.
+    fn concat_selected_along_time(&mut self, cx: &mut Context<Self>) {
+        let locale = self.locale;
+        let Some(var) = self.selected_variable.clone() else {
+            self.error = t("error.select_variable", locale).into();
+            cx.notify();
+            return;
+        };
+        let mut paths: Vec<PathBuf> = self
+            .session
+            .datasets()
+            .into_iter()
+            .filter(|ds| ds.format != DatasetFormat::Virtual)
+            .map(|ds| ds.source.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        if paths.len() < 2 {
+            self.error = t("error.concat_need_files", locale).into();
+            cx.notify();
+            return;
+        }
+        match self.session.concat_along_time(&paths, &var) {
+            Ok(id) => {
+                self.open_file_tab(id, true, cx);
+                self.selected_variable = Some(var);
+                self.error = "".into();
+            }
+            Err(err) => {
+                self.error = format!("{err:#}").into();
+                cx.notify();
+            }
+        }
+    }
+
     fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         match self.session.open_path(path) {
             Ok(id) => {
@@ -1361,7 +1411,7 @@ impl StudioApp {
         } else {
             None
         };
-        let rendered = if render_as_line {
+        let mut rendered = if render_as_line {
             let mut line_doc = plot.clone();
             if collapsed_heatmap {
                 line_doc.kind = PlotKind::Line;
@@ -1370,6 +1420,11 @@ impl StudioApp {
         } else {
             HeatmapPlot::render_with_view(plot, &array, w, h, view)
         };
+        if !render_as_line
+            && let Ok(Some((u_arr, v_arr))) = self.session.load_vector_components(plot)
+        {
+            HeatmapPlot::overlay_vectors(&mut rendered, &u_arr, &v_arr, view);
+        }
         let fb = rendered.framebuffer();
         let mut bgra = Vec::with_capacity(fb.pixels.len() * 4);
         for px in &fb.pixels {
@@ -1751,7 +1806,6 @@ impl Render for StudioApp {
                 )
             })
             .collect();
-        let active_plot_index = self.session.active_plot_index();
         let active_plot = self.session.active_plot().cloned();
         let plot_epoch = active_plot
             .as_ref()
@@ -1840,7 +1894,6 @@ impl Render for StudioApp {
                         compare_right_id,
                         compare_link_time,
                         plot_titles: &plot_titles,
-                        active_plot_index,
                         error: error.clone(),
                         time_index: active_plot.as_ref().map(|p| p.time_index).unwrap_or(0),
                     },
@@ -1897,11 +1950,17 @@ fn chrome_bar(
                 .on_click(cx.listener(|this, _, window, cx| this.open_file(window, cx))),
         )
         .when(!empty, |el| {
-            el.child(
+            el            .child(
                 Button::new("compare")
                     .label(t("action.compare", locale))
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
+            )
+            .child(
+                Button::new("concat-time")
+                    .label(t("action.concat_time", locale))
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.concat_selected_along_time(cx))),
             )
             .child(
                 Button::new("close-all")
@@ -2945,7 +3004,6 @@ fn visualize_pane(
         compare_right_id,
         compare_link_time,
         plot_titles,
-        active_plot_index: _,
         error,
         time_index,
     } = model;

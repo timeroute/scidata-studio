@@ -58,6 +58,8 @@ impl FormatReader for Hdf5Reader {
             size_bytes: meta.as_ref().map(|m| m.len()),
             modified: meta.and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")),
             root,
+            source_paths: Vec::new(),
+            concat_variable: None,
         })
     }
 

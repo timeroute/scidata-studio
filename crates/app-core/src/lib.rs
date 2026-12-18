@@ -6,11 +6,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use data_cache::SliceCache;
-use data_core::{DataArray, Dataset, DatasetId, DimSel, DimensionSelection, VariableMetadata};
+use data_core::{
+    AttributeValue, DataArray, Dataset, DatasetFormat, DatasetId, DimSel, Dimension,
+    DimensionSelection, GroupNode, VariableMetadata,
+};
 use data_processing::{
     ArrayStats, MAX_DISPLAY_CELLS, apply_display_limit, default_plot_selection, histogram,
 };
-use format_api::{FormatRegistry, FormatResult};
+use format_api::{FormatError, FormatReader, FormatRegistry, FormatResult};
 use format_demo::DemoReader;
 use format_grib::GribReader;
 #[cfg(feature = "hdf5")]
@@ -334,6 +337,148 @@ impl AppSession {
             .collect()
     }
 
+    /// Concatenate the same variable from multiple files along a synthetic `time` axis.
+    ///
+    /// Each file must already open successfully and expose `variable` with identical
+    /// trailing spatial shape. The resulting virtual dataset has dims `[time, …]`.
+    pub fn concat_along_time(
+        &mut self,
+        paths: &[PathBuf],
+        variable: &str,
+    ) -> Result<DatasetId> {
+        if paths.len() < 2 {
+            return Err(anyhow!("need at least two files to concatenate"));
+        }
+
+        let mut opened: Vec<(PathBuf, DatasetId)> = Vec::new();
+        for path in paths {
+            let id = self.open_path_with_recent(path, true)?;
+            opened.push((path.to_path_buf(), id));
+        }
+
+        let first_id = opened[0].1;
+        let first = self
+            .datasets
+            .get(&first_id)
+            .ok_or_else(|| anyhow!("first dataset missing"))?;
+        let first_meta = first
+            .dataset
+            .variable(variable)
+            .cloned()
+            .ok_or_else(|| anyhow!("variable {variable} missing in {}", opened[0].0.display()))?;
+
+        for (path, id) in opened.iter().skip(1) {
+            let ds = self
+                .datasets
+                .get(id)
+                .ok_or_else(|| anyhow!("dataset missing for {}", path.display()))?;
+            let meta = ds
+                .dataset
+                .variable(variable)
+                .ok_or_else(|| anyhow!("variable {variable} missing in {}", path.display()))?;
+            if meta.shape != first_meta.shape {
+                return Err(anyhow!(
+                    "shape mismatch for {variable}: {:?} vs {:?} ({})",
+                    first_meta.shape,
+                    meta.shape,
+                    path.display()
+                ));
+            }
+            if meta.dimensions != first_meta.dimensions {
+                return Err(anyhow!(
+                    "dimension mismatch for {variable} in {}",
+                    path.display()
+                ));
+            }
+        }
+
+        let nt = opened.len();
+        let mut dims = vec!["time".to_string()];
+        dims.extend(first_meta.dimensions.iter().cloned());
+        let mut shape = vec![nt];
+        shape.extend(first_meta.shape.iter().copied());
+
+        let mut meta = VariableMetadata::new(
+            variable.to_string(),
+            first_meta.dtype,
+            dims,
+            shape,
+        );
+        meta.long_name = first_meta.long_name.clone();
+        meta.standard_name = first_meta.standard_name.clone();
+        meta.units = first_meta.units.clone();
+        meta.attributes = first_meta.attributes.clone();
+        meta.attributes.insert(
+            "concat_sources".into(),
+            AttributeValue::Texts(
+                opened
+                    .iter()
+                    .map(|(p, _)| p.display().to_string())
+                    .collect(),
+            ),
+        );
+
+        let mut root = GroupNode::root();
+        root.dimensions.push(Dimension::new("time", nt));
+        for (name, len) in first_meta.dimensions.iter().zip(first_meta.shape.iter()) {
+            if !root.dimensions.iter().any(|d| d.name == *name) {
+                root.dimensions.push(Dimension::new(name, *len));
+            }
+        }
+        root.variables.push(meta);
+        root.attributes.insert(
+            "concat_along".into(),
+            AttributeValue::Text("time".into()),
+        );
+
+        let source_paths: Vec<PathBuf> = opened.iter().map(|(p, _)| p.clone()).collect();
+        let name = format!(
+            "concat({})[{nt}]",
+            variable
+        );
+        let id = DatasetId::new();
+        let dataset = Dataset {
+            id,
+            name,
+            source: source_paths[0].clone(),
+            format: DatasetFormat::Virtual,
+            size_bytes: None,
+            modified: None,
+            root,
+            source_paths: source_paths.clone(),
+            concat_variable: Some(variable.to_string()),
+        };
+
+        // Capture per-file readers for the virtual reader.
+        let members: Vec<(PathBuf, Arc<dyn FormatReader>, Dataset)> = opened
+            .iter()
+            .map(|(path, mid)| {
+                let open = self
+                    .datasets
+                    .get(mid)
+                    .ok_or_else(|| anyhow!("member missing"))?;
+                Ok((
+                    path.clone(),
+                    Arc::clone(&open.reader),
+                    open.dataset.clone(),
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let reader: Arc<dyn FormatReader> = Arc::new(VirtualConcatReader {
+            variable: variable.to_string(),
+            members,
+        });
+
+        self.touch_connection(
+            PathBuf::from(format!("virtual://concat/{variable}")),
+            DatasetFormat::Virtual.to_string(),
+        );
+        self.status = format!("Concatenated {nt} files along time for {variable}");
+        self.datasets.insert(id, OpenDataset { dataset, reader });
+        Ok(id)
+    }
+
     fn clamp_active_plot(&mut self) {
         if self.plots.is_empty() {
             self.active_plot = None;
@@ -564,6 +709,7 @@ impl AppSession {
         );
         doc.style.title = format!("speed({u_var},{v_var})");
         doc.style.colormap = "plasma".into();
+        doc.vector_uv = Some((u_var.to_string(), v_var.to_string()));
         sync_axes_from_array(&mut doc, &speed);
         if let Some((lo, hi)) = speed.finite_minmax() {
             doc.vmin = Some(lo);
@@ -840,6 +986,27 @@ impl AppSession {
         histogram(&array, bins)
     }
 
+    /// Load U/V component arrays for a quiver overlay (same selection as the plot).
+    pub fn load_vector_components(
+        &self,
+        plot: &PlotDocument,
+    ) -> FormatResult<Option<(DataArray, DataArray)>> {
+        let Some((u_name, v_name)) = plot
+            .vector_uv
+            .clone()
+            .or_else(|| parse_speed_title(&plot.style.title))
+        else {
+            return Ok(None);
+        };
+        let ds_id = DatasetId(
+            Uuid::parse_str(&plot.dataset_id)
+                .map_err(|e| format_api::FormatError::Message(e.to_string()))?,
+        );
+        let u = self.read_slice(ds_id, &u_name, &plot.selection)?;
+        let v = self.read_slice(ds_id, &v_name, &plot.selection)?;
+        Ok(Some((u, v)))
+    }
+
     /// Resolve array for a plot, including derived vector-speed titles `speed(U,V)`.
     pub fn load_plot_array(&self, plot: &PlotDocument) -> FormatResult<DataArray> {
         let ds_id = DatasetId(
@@ -1015,6 +1182,73 @@ fn parse_speed_title(title: &str) -> Option<(String, String)> {
         return None;
     }
     Some((u.to_string(), v.to_string()))
+}
+
+/// Virtual multi-file reader: time index i reads `variable` from member file i.
+struct VirtualConcatReader {
+    variable: String,
+    members: Vec<(PathBuf, Arc<dyn FormatReader>, Dataset)>,
+}
+
+impl FormatReader for VirtualConcatReader {
+    fn format(&self) -> DatasetFormat {
+        DatasetFormat::Virtual
+    }
+
+    fn can_open(&self, _path: &Path) -> bool {
+        false
+    }
+
+    fn open(&self, _path: &Path) -> FormatResult<Dataset> {
+        Err(FormatError::Message(
+            "virtual concat datasets cannot be reopened from a path".into(),
+        ))
+    }
+
+    fn read_slice(
+        &self,
+        _dataset: &Dataset,
+        variable: &VariableMetadata,
+        selection: &DimensionSelection,
+    ) -> FormatResult<DataArray> {
+        if variable.name != self.variable {
+            return Err(FormatError::Message(format!(
+                "virtual concat only serves {}",
+                self.variable
+            )));
+        }
+        let t_index = selection
+            .dims
+            .iter()
+            .find(|(n, _)| n == "time")
+            .map(|(_, s)| match s {
+                DimSel::Index(i) => *i,
+                DimSel::Range { start, .. } => *start,
+                DimSel::All { .. } => 0,
+            })
+            .unwrap_or(0);
+        let (path, reader, member_ds) = self.members.get(t_index).ok_or_else(|| {
+            FormatError::Message(format!("time index {t_index} out of range"))
+        })?;
+        let member_meta = member_ds.variable(&self.variable).ok_or_else(|| {
+            FormatError::Message(format!(
+                "variable {} missing in {}",
+                self.variable,
+                path.display()
+            ))
+        })?;
+        let mut sel = selection.clone();
+        sel.dims.retain(|(n, _)| n != "time");
+        // Align selection dim names to the member's native dims.
+        for (name, _) in &mut sel.dims {
+            if !member_meta.dimensions.iter().any(|d| d == name) {
+                // keep as-is; read_slice will error if invalid
+            }
+        }
+        let mut array = reader.read_slice(member_ds, member_meta, &sel)?;
+        array.variable = format!("{}[t={t_index}]", self.variable);
+        Ok(array)
+    }
 }
 
 impl Default for AppSession {
