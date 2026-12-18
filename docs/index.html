@@ -52,11 +52,15 @@
             only when you need a figure.
           </p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="#download">Download v0.1.0</a>
+            <a class="btn btn-primary" id="hero-download" href="#download">Download v0.1.0</a>
+            <a class="btn btn-ghost" id="hero-other-platforms" href="#download" hidden>
+              Other platforms
+            </a>
             <a class="btn btn-ghost" href="https://github.com/timeroute/scidata-studio">
               View on GitHub
             </a>
           </div>
+          <p class="meta-line" id="hero-download-hint">Detecting platform…</p>
           <p class="meta-line">Rust · GPUI Kit · Plot Engine · Apache-2.0</p>
         </div>
       </section>
@@ -265,8 +269,9 @@
         <div class="section-head">
           <h2>Download v0.1.0</h2>
           <p>
-            Installers for Linux, macOS, and Windows. Each file offers a China
-            mirror (Gitee) and a GitHub link — no OS detection, all platforms listed.
+            Full installer matrix for Linux, macOS, and Windows. Each file
+            offers a China mirror (Gitee) and a GitHub link. The hero button
+            already targets this device when we can detect it.
           </p>
         </div>
         <div class="download-grid">
@@ -366,6 +371,7 @@
         </span>
       </div>
     </footer>
+    <script src="download.js" defer></script>
     <script src="site.js" defer></script>
   </body>
 </html>

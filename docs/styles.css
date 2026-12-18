@@ -449,6 +449,25 @@ section {
   gap: 0.35rem 0.85rem;
 }
 
+.download-item.is-detected {
+  margin: 0 -0.55rem;
+  padding: 0.45rem 0.55rem;
+  border-radius: 10px;
+  background: rgba(13, 148, 136, 0.1);
+  outline: 1px solid rgba(13, 148, 136, 0.28);
+}
+
+.download-item.is-detected .download-arch::after {
+  content: " · this device";
+  color: var(--accent-deep);
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+
+html[lang^="zh"] .download-item.is-detected .download-arch::after {
+  content: " · 当前设备";
+}
+
 .download-item .download-arch {
   color: var(--ink);
   font-weight: 550;

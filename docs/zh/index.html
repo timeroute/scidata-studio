@@ -51,11 +51,15 @@
             打开 NetCDF、HDF5 或 GRIB 文件。先检查字段，需要时再绘图。
           </p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="#download">下载 v0.1.0</a>
+            <a class="btn btn-primary" id="hero-download" href="#download">下载 v0.1.0</a>
+            <a class="btn btn-ghost" id="hero-other-platforms" href="#download" hidden>
+              其他平台
+            </a>
             <a class="btn btn-ghost" href="https://github.com/timeroute/scidata-studio">
               在 GitHub 查看
             </a>
           </div>
+          <p class="meta-line" id="hero-download-hint">正在识别当前平台…</p>
           <p class="meta-line">Rust · GPUI Kit · Plot Engine · Apache-2.0</p>
         </div>
       </section>
@@ -254,8 +258,8 @@
         <div class="section-head">
           <h2>下载 v0.1.0</h2>
           <p>
-            同时列出 Linux、macOS、Windows 安装包。每个文件提供国内镜像（Gitee）
-            与 GitHub 链接，不做系统检测。
+            列出 Linux、macOS、Windows 全部安装包。每个文件提供国内镜像（Gitee）
+            与 GitHub 链接。首屏下载按钮会在可识别时自动匹配当前设备。
           </p>
         </div>
         <div class="download-grid">
@@ -355,6 +359,7 @@
         </span>
       </div>
     </footer>
+    <script src="../download.js" defer></script>
     <script src="../site.js" defer></script>
   </body>
 </html>
