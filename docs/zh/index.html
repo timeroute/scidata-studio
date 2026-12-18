@@ -25,6 +25,7 @@
         <div class="nav-links">
           <a href="#download">下载</a>
           <a href="#workflow">工作流</a>
+          <a href="#features">功能</a>
           <a href="#performance">性能</a>
           <a href="#gallery">截图</a>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
@@ -85,6 +86,55 @@
           <span class="pill">GRIB</span>
           <span class="pill">English / 简体中文</span>
           <span class="pill">日间 / 夜间</span>
+          <span class="pill">对比</span>
+          <span class="pill">风速 / 矢量</span>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="section-head">
+          <h2>面向分析循环</h2>
+          <p>
+            双栏对比、联动时次、风速矢量，以及留在绘图标签内的视图控制，方便在图上快速迭代。
+          </p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature">
+            <h3>对比 + 联动时次</h3>
+            <p>
+              左 | 右并排绘图，时次步进与播放可联动，两个场保持同一帧。
+            </p>
+          </article>
+          <article class="feature">
+            <h3>风速 + 矢量箭头</h3>
+            <p>
+              由 U/V 分量生成风速热力图，并叠加矢量箭头显示风向。
+            </p>
+          </article>
+          <article class="feature">
+            <h3>海岸线底图</h3>
+            <p>
+              经纬度坐标轴可叠加海岸线，便于快速建立空间上下文。
+            </p>
+          </article>
+          <article class="feature">
+            <h3>缩放、平移、重置</h3>
+            <p>
+              滚轮缩放、Shift 拖拽平移，一键重置视图；色标刻度与光标探针随图保留。
+            </p>
+          </article>
+          <article class="feature">
+            <h3>拼接时次</h3>
+            <p>
+              当变量对齐时，可将多个文件拼成虚拟时间序列。
+            </p>
+          </article>
+          <article class="feature">
+            <h3>偏好持久化</h3>
+            <p>
+              语言与主题写入本地配置，下次启动自动恢复。
+            </p>
+          </article>
         </div>
       </section>
 
@@ -124,39 +174,41 @@
       <section id="gallery">
         <div class="section-head">
           <h2>产品截图</h2>
-          <p>中文界面的欢迎页、数据标签与绘图标签；含日间 / 夜间主题。</p>
+          <p>
+            对比联动时次、绘图与数据标签，以及日间 / 夜间欢迎页。
+          </p>
         </div>
         <div class="shot-grid">
           <figure class="shot">
             <img
-              src="../screenshots/zh-light-plot.png"
-              alt="中文日间主题下的热力图与标签内设置"
-              width="1442"
-              height="930"
+              src="../screenshots/zh-light-compare.png"
+              alt="中文日间主题下左|右对比与联动时次"
+              width="1400"
+              height="860"
               loading="lazy"
             />
-            <figcaption>绘图标签 — 热力图、探针与标签内设置</figcaption>
+            <figcaption>对比 — 左 | 右并排，联动时次与风速矢量</figcaption>
           </figure>
           <div class="shot-stack">
             <figure class="shot">
               <img
-                src="../screenshots/zh-light-data.png"
-                alt="中文日间主题下的数据标签"
-                width="1442"
-                height="930"
+                src="../screenshots/zh-light-plot.png"
+                alt="中文日间主题下的热力图与标签内设置"
+                width="1400"
+                height="860"
                 loading="lazy"
               />
-              <figcaption>数据标签 — 变量卡片与「绘图」</figcaption>
+              <figcaption>绘图标签 — 热力图、色标与标签内设置</figcaption>
             </figure>
             <figure class="shot">
               <img
-                src="../screenshots/zh-dark-settings.png"
-                alt="中文夜间主题下的设置对话框"
-                width="1442"
-                height="930"
+                src="../screenshots/zh-light-data.png"
+                alt="中文日间主题下的数据标签"
+                width="1400"
+                height="860"
                 loading="lazy"
               />
-              <figcaption>设置 — 语言与主题</figcaption>
+              <figcaption>数据标签 — 变量卡片与「绘图」</figcaption>
             </figure>
           </div>
         </div>
@@ -165,8 +217,8 @@
             <img
               src="../screenshots/zh-light-home.png"
               alt="中文日间欢迎页"
-              width="1442"
-              height="930"
+              width="1400"
+              height="860"
               loading="lazy"
             />
             <figcaption>欢迎页 — 日间</figcaption>
@@ -175,11 +227,21 @@
             <img
               src="../screenshots/zh-dark-home.png"
               alt="中文夜间欢迎页"
-              width="1442"
-              height="930"
+              width="1400"
+              height="860"
               loading="lazy"
             />
             <figcaption>欢迎页 — 夜间</figcaption>
+          </figure>
+          <figure class="shot">
+            <img
+              src="../screenshots/zh-dark-settings.png"
+              alt="中文夜间主题下的设置对话框"
+              width="1400"
+              height="860"
+              loading="lazy"
+            />
+            <figcaption>设置 — 语言与主题（可持久化）</figcaption>
           </figure>
         </div>
       </section>

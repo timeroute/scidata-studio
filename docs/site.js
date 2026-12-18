@@ -1,5 +1,5 @@
 (() => {
-  const nodes = document.querySelectorAll(".step, .shot");
+  const nodes = document.querySelectorAll(".step, .feature, .shot");
   if (!("IntersectionObserver" in window) || nodes.length === 0) {
     nodes.forEach((el) => el.classList.add("is-in"));
     return;

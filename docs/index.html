@@ -25,6 +25,7 @@
         <div class="nav-links">
           <a href="#download">Download</a>
           <a href="#workflow">Workflow</a>
+          <a href="#features">Features</a>
           <a href="#performance">Performance</a>
           <a href="#gallery">Gallery</a>
           <a href="https://github.com/timeroute/scidata-studio">GitHub</a>
@@ -88,6 +89,62 @@
           <span class="pill">GRIB</span>
           <span class="pill">English / 简体中文</span>
           <span class="pill">Light / Dark</span>
+          <span class="pill">Compare</span>
+          <span class="pill">Wind / quiver</span>
+        </div>
+      </section>
+
+      <section id="features">
+        <div class="section-head">
+          <h2>Built for analysis loops</h2>
+          <p>
+            Dual-pane compare, linked time, wind vectors, and view controls that
+            stay in the plot tab—so you can iterate without leaving the figure.
+          </p>
+        </div>
+        <div class="feature-grid">
+          <article class="feature">
+            <h3>Compare + linked time</h3>
+            <p>
+              Side-by-side Left | Right plots with synchronized time stepping
+              and play, so two fields stay on the same frame.
+            </p>
+          </article>
+          <article class="feature">
+            <h3>Wind speed + quiver</h3>
+            <p>
+              Build a speed heatmap from U/V components and overlay vector
+              arrows for direction at a glance.
+            </p>
+          </article>
+          <article class="feature">
+            <h3>Coastline basemap</h3>
+            <p>
+              Lat/lon axes can draw a geographic coastline under the field for
+              quick spatial context.
+            </p>
+          </article>
+          <article class="feature">
+            <h3>Zoom, pan, reset</h3>
+            <p>
+              Scroll to zoom, Shift-drag to pan, then Reset view. Colorbar tick
+              labels and a cursor probe stay with the plot.
+            </p>
+          </article>
+          <article class="feature">
+            <h3>Concat time</h3>
+            <p>
+              Stitch multiple files into a virtual time series when a variable
+              lines up across runs.
+            </p>
+          </article>
+          <article class="feature">
+            <h3>Persisted preferences</h3>
+            <p>
+              Language and theme choices save locally and restore on the next
+              launch.
+            </p>
+          </article>
         </div>
       </section>
 
@@ -127,39 +184,42 @@
       <section id="gallery">
         <div class="section-head">
           <h2>Product gallery</h2>
-          <p>English UI in light and dark themes, plus the Data and Plot workflow.</p>
+          <p>
+            Compare with linked time, Plot and Data tabs, plus light / dark
+            welcome screens.
+          </p>
         </div>
         <div class="shot-grid">
           <figure class="shot">
             <img
-              src="screenshots/en-light-plot.png"
-              alt="Heatmap plot with in-tab settings in English light theme"
-              width="1442"
-              height="930"
+              src="screenshots/en-light-compare.png"
+              alt="Compare tab with Left and Right plots and linked time in English light theme"
+              width="1400"
+              height="860"
               loading="lazy"
             />
-            <figcaption>Plot tab — heatmap, probe, and in-tab settings</figcaption>
+            <figcaption>Compare — Left | Right with linked time and wind quiver</figcaption>
           </figure>
           <div class="shot-stack">
             <figure class="shot">
               <img
-                src="screenshots/en-light-data.png"
-                alt="Data tab with variable cards in English light theme"
-                width="1442"
-                height="930"
+                src="screenshots/en-light-plot.png"
+                alt="Heatmap plot with in-tab settings in English light theme"
+                width="1400"
+                height="860"
                 loading="lazy"
               />
-              <figcaption>Data tab — variable cards and Plot action</figcaption>
+              <figcaption>Plot tab — heatmap, colorbar, and in-tab settings</figcaption>
             </figure>
             <figure class="shot">
               <img
-                src="screenshots/en-light-settings.png"
-                alt="Settings dialog for language and theme"
-                width="1442"
-                height="930"
+                src="screenshots/en-light-data.png"
+                alt="Data tab with variable cards in English light theme"
+                width="1400"
+                height="860"
                 loading="lazy"
               />
-              <figcaption>Settings — language and theme</figcaption>
+              <figcaption>Data tab — variable cards and Plot action</figcaption>
             </figure>
           </div>
         </div>
@@ -168,8 +228,8 @@
             <img
               src="screenshots/en-light-home.png"
               alt="Welcome screen in English light theme"
-              width="1442"
-              height="930"
+              width="1400"
+              height="860"
               loading="lazy"
             />
             <figcaption>Welcome — light</figcaption>
@@ -178,11 +238,21 @@
             <img
               src="screenshots/en-dark-home.png"
               alt="Welcome screen in English dark theme"
-              width="1442"
-              height="930"
+              width="1400"
+              height="860"
               loading="lazy"
             />
             <figcaption>Welcome — dark</figcaption>
+          </figure>
+          <figure class="shot">
+            <img
+              src="screenshots/en-light-settings.png"
+              alt="Settings dialog for language and theme"
+              width="1400"
+              height="860"
+              loading="lazy"
+            />
+            <figcaption>Settings — language and theme (persisted)</figcaption>
           </figure>
         </div>
       </section>

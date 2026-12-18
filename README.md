@@ -20,11 +20,15 @@ English UI shots below. For the Chinese interface, see [README.zh-CN.md](README.
 | --- | --- |
 | ![Welcome light](docs/screenshots/en-light-home.png) | ![Welcome dark](docs/screenshots/en-dark-home.png) |
 
-### Workflow — Data and Plot
+### Workflow — Data, Plot, Compare
 
 | Data tab | Plot tab |
 | --- | --- |
 | ![Data tab](docs/screenshots/en-light-data.png) | ![Plot tab](docs/screenshots/en-light-plot.png) |
+
+<p align="center">
+  <img src="docs/screenshots/en-light-compare.png" alt="Compare tab with Left and Right plots (English, light)" width="920">
+</p>
 
 ### Settings — language & theme
 

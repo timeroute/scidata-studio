@@ -20,11 +20,15 @@
 | --- | --- |
 | ![欢迎页日间](docs/screenshots/zh-light-home.png) | ![欢迎页夜间](docs/screenshots/zh-dark-home.png) |
 
-### 工作流 — 数据与绘图
+### 工作流 — 数据、绘图与对比
 
 | 数据标签 | 绘图标签 |
 | --- | --- |
 | ![数据标签](docs/screenshots/zh-light-data.png) | ![绘图标签](docs/screenshots/zh-light-plot.png) |
+
+<p align="center">
+  <img src="docs/screenshots/zh-light-compare.png" alt="对比标签左|右并排（中文 · 日间）" width="920">
+</p>
 
 ### 设置 — 语言与主题
 
