@@ -87,13 +87,14 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Linux installers **vendor the NetCDF / HDF5 stack** (including libxml2, curl,
-ICU, …) under `/usr/lib/scidata-studio` — same idea as the macOS `.app`
-Frameworks bundle. That avoids Ubuntu 25.10+ breakage where `libxml2` was
-replaced by `libxml2-16` with a new SONAME. Only desktop libraries
-(fontconfig, Wayland, xkbcommon, …) come from the OS.
+Linux installers **vendor nearly all shared libraries** under
+`/usr/lib/scidata-studio` (NetCDF/HDF5, libxml2, curl, ICU, xkbcommon, …) —
+same idea as the macOS `.app` Frameworks bundle — so one `.deb` works on
+Ubuntu 22.04 through 26.04+ without chasing renamed packages. Only glibc /
+libgcc stay on the OS. A Vulkan ICD (e.g. `mesa-vulkan-drivers`) is
+recommended for the GPU, not hard-required at install time.
 
-Then launch with `scidata-studio`. Packages still need a Vulkan ICD (e.g. `mesa-vulkan-drivers`) and common desktop libs from the OS.
+Then launch with `scidata-studio`.
 
 ### China mirror (Gitee)
 

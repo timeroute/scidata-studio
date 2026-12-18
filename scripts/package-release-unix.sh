@@ -19,19 +19,16 @@ mkdir -p dist
 rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}" "dist/dmgroot-${ASSET}" \
   "dist/SciData Studio.app"
 
-# Vendor the NetCDF/HDF5 dependency closure (xml2, curl, ICU, ssl, …) next to
-# the binary. Ubuntu 25.10 renamed libxml2 → libxml2-16 (SONAME .so.16); a
-# Depends line cannot bridge that ABI break. Keep only glibc/gcc + desktop GUI
-# libs on the OS — those package names stay relatively stable.
+# Vendor nearly the entire shared-library closure next to the binary so one
+# .deb/.rpm works across Ubuntu 22.04 → 26.04+ (and Fedora) without chasing
+# renamed packages (libnetcdfNN, libxml2 → libxml2-16, …).
+# Only the glibc / ELF interpreter / compiler runtime stay on the OS — those
+# must match the kernel and must not be duplicated. GPU Vulkan ICDs stay as
+# Recommends (driver-specific; wrong to ship one Mesa build for every GPU).
 linux_keep_on_system() {
   case "$1" in
     linux-vdso.so*|ld-linux*|libc.so*|libm.so*|libdl.so*|libpthread.so*|\
     librt.so*|libutil.so*|libresolv.so*|libnss_*.so*|libgcc_s.so*|libstdc++.so.*)
-      return 0
-      ;;
-    # Desktop / display stack — declared in nfpm Depends / Recommends.
-    libxcb*.so*|libxkbcommon*.so*|libX*.so*|libwayland*.so*|libfontconfig*.so*|\
-    libfreetype*.so*|libpng*.so*|libglib-*.so*|libpcre*.so*|libffi.so*)
       return 0
       ;;
     *)
@@ -90,14 +87,13 @@ bundle_linux_private_libs() {
   echo "Bundled private libs into ${libdir}:"
   ls -lh "$libdir"
   if ! ldd "$bin" | awk '
-    /libnetcdf\.so|libhdf5|libxml2\.so/ {
-      if ($0 ~ /not found/) { bad=1; print }
-      else if ($3 ~ /scidata-studio\//) { ok=1 }
-      else { print "unexpected resolution:", $0; bad=1 }
+    /not found/ { bad=1; print }
+    /libnetcdf\.so|libxkbcommon\.so|libxml2\.so/ {
+      if ($3 ~ /scidata-studio\//) ok++
     }
-    END { exit bad || !ok }
+    END { exit bad || ok < 2 }
   '; then
-    echo "bundled NetCDF stack did not resolve via RPATH" >&2
+    echo "bundled private libs did not resolve via RPATH" >&2
     ldd "$bin" >&2 || true
     exit 1
   fi

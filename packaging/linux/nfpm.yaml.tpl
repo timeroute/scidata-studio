@@ -18,7 +18,8 @@ contents:
     dst: /usr/bin/scidata-studio
     file_info:
       mode: 0755
-  # Private NetCDF/HDF5 stack (RPATH $ORIGIN/../lib/scidata-studio).
+  # Private shared libs (RPATH $ORIGIN/../lib/scidata-studio): data + desktop
+  # stack except glibc/libgcc. See scripts/package-release-unix.sh.
   - src: __PKGROOT__/usr/lib/scidata-studio
     dst: /usr/lib/scidata-studio
     type: tree
@@ -40,29 +41,14 @@ contents:
     dst: /usr/share/doc/scidata-studio/README.md
   - src: __README_ZH__
     dst: /usr/share/doc/scidata-studio/README.zh-CN.md
+# No hard Depends on renamed SONAME packages. Vulkan ICD is GPU-specific.
 recommends:
   - xdg-desktop-portal
+  - mesa-vulkan-drivers
 rpm:
   compression: gzip
 overrides:
   deb:
-    # Data stack (NetCDF/HDF5/xml2/curl/…) is vendored under
-    # /usr/lib/scidata-studio — Ubuntu 25.10 dropped libxml2 for libxml2-16
-    # with a new SONAME, so Declaring those as Depends cannot work. Only keep
-    # desktop/display packages here.
-    depends:
-      - libfontconfig1
-      - libfreetype6
-      - libxkbcommon0
-      - libxkbcommon-x11-0
-      - libxcb1
-      - libwayland-client0
-      - mesa-vulkan-drivers | vulkan-icd
+    depends: []
   rpm:
-    depends:
-      - fontconfig
-      - freetype
-      - libxkbcommon
-      - libxcb
-      - libwayland-client
-      - mesa-vulkan-drivers
+    depends: []

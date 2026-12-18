@@ -15,7 +15,7 @@
 
 ### 修复
 
-- Linux `.deb` / `.rpm` 将 NetCDF/HDF5 依赖树（含 libxml2/curl）打包到 `/usr/lib/scidata-studio`，兼容 Ubuntu 25.10+（`libxml2` → `libxml2-16`）
+- Linux `.deb` / `.rpm` 将几乎全部共享库打包到 `/usr/lib/scidata-studio`（仅 glibc/libgcc 用系统库），兼容 Ubuntu 26.04 等会改名依赖包的发行版
 
 ### 新增
 

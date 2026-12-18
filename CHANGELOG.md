@@ -15,7 +15,7 @@ First public GitHub release of the current workbench.
 
 ### Fixed
 
-- Linux `.deb` / `.rpm` vendor the NetCDF/HDF5 dependency closure under `/usr/lib/scidata-studio` (including libxml2/curl), so install works on Ubuntu 25.10+ where `libxml2` was replaced by `libxml2-16`
+- Linux `.deb` / `.rpm` vendor nearly all shared libs under `/usr/lib/scidata-studio` (data + UI stacks; glibc/libgcc only from the OS), so install works on Ubuntu 26.04 and other releases that rename packages like `libxml2` → `libxml2-16`
 
 ### Added
 
