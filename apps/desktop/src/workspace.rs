@@ -20,7 +20,7 @@ use gpui_kit::*;
 use image::RgbaImage;
 use plot_core::{CURATED_COLORMAPS, PlotKind, packing_legend, sync_axes_from_array};
 use plot_heatmap::HeatmapPlot;
-use plot_interaction::InteractionState;
+use plot_interaction::{InteractionState, ViewTransform};
 use plot_line::LinePlot;
 use render_api::PlotRenderer;
 use smallvec::smallvec;
@@ -39,9 +39,16 @@ enum ContentTab {
     File { dataset_id: DatasetId },
     /// One plot document rendered in its own tab.
     Plot { plot_id: String },
-    /// Cross-file plot picker / compare surface (hidden for now).
-    #[allow(dead_code)]
+    /// Dual-pane compare surface with linked time stepping.
     Compare,
+}
+
+/// Left/right plot ids for the Compare tab.
+#[derive(Debug, Clone, Default)]
+struct CompareState {
+    left_plot_id: Option<String>,
+    right_plot_id: Option<String>,
+    link_time: bool,
 }
 
 /// Instrument-console palette (teal / slate — not purple). Hex RGB values for `rgb()`.
@@ -129,11 +136,15 @@ struct FilePaneModel<'a> {
 
 struct PlotPaneModel<'a> {
     image: Option<Arc<RenderImage>>,
+    image_right: Option<Arc<RenderImage>>,
     epoch: String,
     probe: SharedString,
     axis_caption: SharedString,
     playing: bool,
     compare_mode: bool,
+    compare_left_id: Option<String>,
+    compare_right_id: Option<String>,
+    compare_link_time: bool,
     plot_titles: &'a [(String, String)],
     active_plot_index: Option<usize>,
     error: SharedString,
@@ -178,9 +189,14 @@ pub struct StudioApp {
     settings_open: bool,
     connection_filter: Entity<InputState>,
     plot_image: Option<Arc<RenderImage>>,
+    /// Second surface for Compare tab (right pane).
+    plot_image_right: Option<Arc<RenderImage>>,
     plot_size: (u32, u32),
     last_array: Option<DataArray>,
     interaction: InteractionState,
+    /// Middle-button / Shift pan tracking (normalized last position).
+    pan_last: Option<(f32, f32)>,
+    compare: CompareState,
     axis_caption: SharedString,
     stats_text: SharedString,
     probe_text: SharedString,
@@ -218,9 +234,16 @@ impl StudioApp {
             settings_open: false,
             connection_filter,
             plot_image: None,
+            plot_image_right: None,
             plot_size: (960, 640),
             last_array: None,
             interaction: InteractionState::default(),
+            pan_last: None,
+            compare: CompareState {
+                left_plot_id: None,
+                right_plot_id: None,
+                link_time: true,
+            },
             axis_caption: "".into(),
             stats_text: "".into(),
             probe_text: t("plot.probe_hint", locale).into(),
@@ -358,16 +381,25 @@ impl StudioApp {
                 let collapsed_heatmap = matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
                     && array.rank() < 2;
 
+                if self.interaction.view.is_none() {
+                    self.seed_view_from_axes(&plot, &array);
+                } else if collapsed_heatmap {
+                    // Drop a stale 2-D view window when the field collapses to 1-D.
+                    self.interaction.view = None;
+                    self.seed_view_from_axes(&plot, &array);
+                }
+
                 let (w, h) = self.plot_size;
+                let view = self.interaction.view.as_ref();
                 let rendered = if render_as_line {
                     // Keep document kind; temporarily render with line geometry.
                     let mut line_doc = plot.clone();
                     if collapsed_heatmap {
                         line_doc.kind = PlotKind::Line;
                     }
-                    LinePlot::render(&line_doc, &array, w, h)
+                    LinePlot::render_with_view(&line_doc, &array, w, h, view)
                 } else {
-                    HeatmapPlot::render(&plot, &array, w, h)
+                    HeatmapPlot::render_with_view(&plot, &array, w, h, view)
                 };
                 let fb = rendered.framebuffer();
                 // GPUI expects BGRA bytes for RenderImage; feed it B/G/R/A so
@@ -467,6 +499,55 @@ impl StudioApp {
         cx.notify();
     }
 
+    fn seed_view_from_axes(&mut self, plot: &plot_core::PlotDocument, array: &DataArray) {
+        let pad = |lo: f64, hi: f64| -> (f64, f64) {
+            if (hi - lo).abs() < f64::EPSILON {
+                (lo - 1.0, hi + 1.0)
+            } else {
+                let pad = (hi - lo).abs() * 0.05;
+                (lo - pad, hi + pad)
+            }
+        };
+
+        let profile = matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) || array.rank() < 2;
+        let (xmin, xmax) = match (plot.x_axis.min, plot.x_axis.max) {
+            (Some(a), Some(b)) => (a, b),
+            _ => array
+                .coordinates
+                .first()
+                .filter(|_| profile)
+                .or_else(|| array.coordinates.get(1))
+                .or_else(|| array.coordinates.first())
+                .and_then(|c| {
+                    Some((
+                        c.values.iter().copied().reduce(f64::min)?,
+                        c.values.iter().copied().reduce(f64::max)?,
+                    ))
+                })
+                .unwrap_or((0.0, 1.0)),
+        };
+        let (ymin, ymax) = if profile {
+            array.finite_minmax().unwrap_or((0.0, 1.0))
+        } else {
+            match (plot.y_axis.min, plot.y_axis.max) {
+                (Some(a), Some(b)) => (a, b),
+                _ => array
+                    .coordinates
+                    .first()
+                    .and_then(|c| {
+                        Some((
+                            c.values.iter().copied().reduce(f64::min)?,
+                            c.values.iter().copied().reduce(f64::max)?,
+                        ))
+                    })
+                    .unwrap_or((0.0, 1.0)),
+            }
+        };
+        let (xmin, xmax) = pad(xmin, xmax);
+        let (ymin, ymax) = pad(ymin, ymax);
+        self.interaction.view = Some(ViewTransform::from_range(xmin, xmax, ymin, ymax));
+    }
+
     fn probe_at_norm(&mut self, u: f32, v: f32, cx: &mut Context<Self>) {
         let Some(plot) = self.session.active_plot().cloned() else {
             return;
@@ -474,11 +555,12 @@ impl StudioApp {
         let Some(array) = self.last_array.as_ref() else {
             return;
         };
+        let view = self.interaction.view.as_ref();
         let units = array.units.clone().unwrap_or_default();
         let label = if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
             && array.as_2d().is_some()
         {
-            HeatmapPlot::probe(array, u, v).map(|p| {
+            HeatmapPlot::probe_with_view(array, u, v, view).map(|p| {
                 format!(
                     "probe x={:.4} y={:.4} [{}:{},{}] val={:.6} {units}",
                     p.x, p.y, plot.x_axis.label, p.col, p.row, p.value
@@ -502,6 +584,26 @@ impl StudioApp {
             self.probe_text = text.into();
             cx.notify();
         }
+    }
+
+    fn zoom_plot(&mut self, factor: f64, fx: f64, fy: f64, cx: &mut Context<Self>) {
+        if let Some(view) = self.interaction.view.as_mut() {
+            view.zoom_at(fx, fy, factor);
+        }
+        self.rebuild_plot(cx);
+    }
+
+    fn pan_plot(&mut self, dx: f64, dy: f64, cx: &mut Context<Self>) {
+        if let Some(view) = self.interaction.view.as_mut() {
+            view.pan(dx, dy);
+        }
+        self.rebuild_plot(cx);
+    }
+
+    fn reset_view(&mut self, cx: &mut Context<Self>) {
+        self.interaction.view = None;
+        self.pan_last = None;
+        self.rebuild_plot(cx);
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -790,7 +892,6 @@ impl StudioApp {
         }
     }
 
-    #[allow(dead_code)]
     fn open_compare_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(ix) = self.tabs.iter().position(|t| matches!(t, ContentTab::Compare)) {
             self.active_tab = Some(ix);
@@ -798,7 +899,15 @@ impl StudioApp {
             self.tabs.push(ContentTab::Compare);
             self.active_tab = Some(self.tabs.len() - 1);
         }
-        self.activate_tab_context(cx);
+        // Seed left/right from the first two plots when empty.
+        let ids: Vec<String> = self.session.plots().iter().map(|p| p.id.clone()).collect();
+        if self.compare.left_plot_id.is_none() {
+            self.compare.left_plot_id = ids.first().cloned();
+        }
+        if self.compare.right_plot_id.is_none() {
+            self.compare.right_plot_id = ids.get(1).cloned().or_else(|| ids.first().cloned());
+        }
+        self.rebuild_compare(cx);
     }
 
     fn close_tab_at(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -848,18 +957,14 @@ impl StudioApp {
                         self.selected_dataset = Some(DatasetId(u));
                         self.selected_variable = Some(p.variable.clone());
                     }
+                    self.interaction.view = None;
                     self.rebuild_plot(cx);
                 } else {
                     cx.notify();
                 }
             }
             ContentTab::Compare => {
-                if self.session.active_plot().is_some() {
-                    self.rebuild_plot(cx);
-                } else {
-                    self.plot_image = None;
-                    cx.notify();
-                }
+                self.rebuild_compare(cx);
             }
         }
     }
@@ -898,7 +1003,6 @@ impl StudioApp {
         self.plot_selected(PlotKind::Contour, cx);
     }
 
-    #[allow(dead_code)]
     fn plot_vector_speed(&mut self, cx: &mut Context<Self>) {
         let locale = self.locale;
         let Some(ds) = self.selected_dataset else {
@@ -1137,12 +1241,9 @@ impl StudioApp {
         }
     }
 
-    fn step_time(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let Some(plot) = self.session.active_plot().cloned() else {
-            return;
-        };
+    fn time_len_for_plot(&self, plot: &plot_core::PlotDocument) -> usize {
         let ds_id = Uuid::parse_str(&plot.dataset_id).ok().map(DatasetId);
-        let time_len = ds_id
+        ds_id
             .and_then(|id| self.session.dataset(id))
             .and_then(|ds| {
                 plot.selection
@@ -1160,7 +1261,47 @@ impl StudioApp {
                     })
             })
             .unwrap_or(1)
-            .max(1);
+            .max(1)
+    }
+
+    fn step_time(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let in_compare = self
+            .active_tab
+            .and_then(|i| self.tabs.get(i))
+            .is_some_and(|t| matches!(t, ContentTab::Compare));
+
+        if in_compare && self.compare.link_time {
+            let ids = [
+                self.compare.left_plot_id.clone(),
+                self.compare.right_plot_id.clone(),
+            ];
+            for id in ids.into_iter().flatten() {
+                if let Some(idx) = self.session.plots().iter().position(|p| p.id == id) {
+                    self.session.set_active_plot(idx);
+                    if let Some(plot) = self.session.active_plot().cloned() {
+                        let time_len = self.time_len_for_plot(&plot);
+                        let next = {
+                            let n = plot.time_index as isize + delta;
+                            if n < 0 {
+                                (time_len - 1) as isize
+                            } else if n as usize >= time_len {
+                                0
+                            } else {
+                                n
+                            }
+                        } as usize;
+                        let _ = self.session.set_time_index(next);
+                    }
+                }
+            }
+            self.rebuild_compare(cx);
+            return;
+        }
+
+        let Some(plot) = self.session.active_plot().cloned() else {
+            return;
+        };
+        let time_len = self.time_len_for_plot(&plot);
         let next = {
             let n = plot.time_index as isize + delta;
             if n < 0 {
@@ -1176,7 +1317,126 @@ impl StudioApp {
             cx.notify();
             return;
         }
-        self.rebuild_plot(cx);
+        if in_compare {
+            self.rebuild_compare(cx);
+        } else {
+            self.rebuild_plot(cx);
+        }
+    }
+
+    fn render_plot_framebuffer(
+        &mut self,
+        plot: &mut plot_core::PlotDocument,
+        seed_view: bool,
+    ) -> anyhow::Result<(Arc<RenderImage>, DataArray)> {
+        let array = self.session.load_plot_array(plot)?;
+        sync_axes_from_array(plot, &array);
+        if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
+            && (plot.vmin.is_none() || plot.vmax.is_none())
+        {
+            let ds_id = Uuid::parse_str(&plot.dataset_id).ok().map(DatasetId);
+            let (lo, hi) = ds_id
+                .and_then(|id| {
+                    self.session
+                        .estimate_global_minmax(id, &plot.variable, &plot.selection)
+                })
+                .or_else(|| array.finite_minmax())
+                .unwrap_or((0.0, 1.0));
+            plot.vmin = Some(lo);
+            plot.vmax = Some(hi);
+        }
+        let render_as_line = matches!(plot.kind, PlotKind::Line | PlotKind::Scatter)
+            || (matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour) && array.rank() < 2);
+        let collapsed_heatmap =
+            matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour) && array.rank() < 2;
+        if seed_view {
+            if self.interaction.view.is_none() || collapsed_heatmap {
+                self.interaction.view = None;
+                self.seed_view_from_axes(plot, &array);
+            }
+        }
+        let (w, h) = self.plot_size;
+        let view = if seed_view {
+            self.interaction.view.as_ref()
+        } else {
+            None
+        };
+        let rendered = if render_as_line {
+            let mut line_doc = plot.clone();
+            if collapsed_heatmap {
+                line_doc.kind = PlotKind::Line;
+            }
+            LinePlot::render_with_view(&line_doc, &array, w, h, view)
+        } else {
+            HeatmapPlot::render_with_view(plot, &array, w, h, view)
+        };
+        let fb = rendered.framebuffer();
+        let mut bgra = Vec::with_capacity(fb.pixels.len() * 4);
+        for px in &fb.pixels {
+            bgra.extend_from_slice(&[px.b, px.g, px.r, px.a]);
+        }
+        let imgbuf = RgbaImage::from_raw(fb.width, fb.height, bgra)
+            .unwrap_or_else(|| RgbaImage::new(fb.width, fb.height));
+        let frame = image::Frame::new(imgbuf);
+        Ok((Arc::new(RenderImage::new(smallvec![frame])), array))
+    }
+
+    fn rebuild_compare(&mut self, cx: &mut Context<Self>) {
+        self.plot_image = None;
+        self.plot_image_right = None;
+        let left_id = self.compare.left_plot_id.clone();
+        let right_id = self.compare.right_plot_id.clone();
+
+        if let Some(id) = left_id.as_ref()
+            && let Some(idx) = self.session.plots().iter().position(|p| p.id == *id)
+        {
+            self.session.set_active_plot(idx);
+            if let Some(mut plot) = self.session.active_plot().cloned() {
+                match self.render_plot_framebuffer(&mut plot, true) {
+                    Ok((img, array)) => {
+                        if let Some(active) = self.session.active_plot_mut() {
+                            active.x_axis = plot.x_axis.clone();
+                            active.y_axis = plot.y_axis.clone();
+                            active.vmin = plot.vmin;
+                            active.vmax = plot.vmax;
+                        }
+                        self.plot_image = Some(img);
+                        self.last_array = Some(array);
+                        self.error = "".into();
+                    }
+                    Err(err) => {
+                        self.error = format!("{err:#}").into();
+                    }
+                }
+            }
+        }
+
+        if let Some(id) = right_id.as_ref()
+            && let Some(idx) = self.session.plots().iter().position(|p| p.id == *id)
+        {
+            let prev = self.session.active_plot_index();
+            self.session.set_active_plot(idx);
+            if let Some(mut plot) = self.session.active_plot().cloned() {
+                match self.render_plot_framebuffer(&mut plot, false) {
+                    Ok((img, _)) => {
+                        self.plot_image_right = Some(img);
+                    }
+                    Err(err) => {
+                        if self.error.is_empty() {
+                            self.error = format!("{err:#}").into();
+                        }
+                    }
+                }
+            }
+            if let Some(p) = prev {
+                self.session.set_active_plot(p);
+            } else if let Some(id) = left_id.as_ref()
+                && let Some(idx) = self.session.plots().iter().position(|p| p.id == *id)
+            {
+                self.session.set_active_plot(idx);
+            }
+        }
+        cx.notify();
     }
 
     fn set_colormap(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -1465,6 +1725,10 @@ impl Render for StudioApp {
             }
         }
         let plot_image = self.plot_image.clone();
+        let plot_image_right = self.plot_image_right.clone();
+        let compare_left_id = self.compare.left_plot_id.clone();
+        let compare_right_id = self.compare.right_plot_id.clone();
+        let compare_link_time = self.compare.link_time;
         let status = self.session.status().to_string();
         let error = self.error.clone();
         let probe = self.probe_text.clone();
@@ -1564,6 +1828,7 @@ impl Render for StudioApp {
                     },
                     plot: PlotPaneModel {
                         image: plot_image,
+                        image_right: plot_image_right,
                         epoch: plot_epoch,
                         probe,
                         axis_caption,
@@ -1571,6 +1836,9 @@ impl Render for StudioApp {
                         compare_mode: active_tab
                             .and_then(|i| tabs.get(i))
                             .is_some_and(|(tab, _)| matches!(tab, ContentTab::Compare)),
+                        compare_left_id,
+                        compare_right_id,
+                        compare_link_time,
                         plot_titles: &plot_titles,
                         active_plot_index,
                         error: error.clone(),
@@ -1630,6 +1898,12 @@ fn chrome_bar(
         )
         .when(!empty, |el| {
             el.child(
+                Button::new("compare")
+                    .label(t("action.compare", locale))
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.open_compare_tab(cx))),
+            )
+            .child(
                 Button::new("close-all")
                     .label(t("action.close_all", locale))
                     .ghost()
@@ -2661,13 +2935,17 @@ fn visualize_pane(
 ) -> impl IntoElement {
     let PlotPaneModel {
         image: plot_image,
+        image_right: plot_image_right,
         epoch: plot_epoch,
         probe,
         axis_caption,
         playing,
         compare_mode,
+        compare_left_id,
+        compare_right_id,
+        compare_link_time,
         plot_titles,
-        active_plot_index,
+        active_plot_index: _,
         error,
         time_index,
     } = model;
@@ -2710,6 +2988,12 @@ fn visualize_pane(
                         .px_3()
                         .pt_1()
                         .pb_2()
+                        .child(
+                            Button::new("view-reset")
+                                .label(t("action.reset_view", locale))
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
+                        )
                         .child(div().flex_1())
                         .child(
                             Button::new("time-prev")
@@ -2773,7 +3057,55 @@ fn visualize_pane(
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .child(
-                        Label::new(t("compare.picker", locale))
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Label::new(t("compare.left", locale))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
+                            )
+                            .child(
+                                Button::new("compare-link-time")
+                                    .label(if compare_link_time {
+                                        t("compare.link_time_on", locale)
+                                    } else {
+                                        t("compare.link_time_off", locale)
+                                    })
+                                    .when(compare_link_time, |b| b.primary())
+                                    .when(!compare_link_time, |b| b.ghost())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.compare.link_time = !this.compare.link_time;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_1()
+                            .children(plot_titles.iter().map(|(id, title)| {
+                                let selected = compare_left_id.as_ref() == Some(id);
+                                let id = id.clone();
+                                Button::new(format!("compare-left-{id}"))
+                                    .label(title.clone())
+                                    .when(selected, |b| b.primary())
+                                    .when(!selected, |b| b.ghost())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.compare.left_plot_id = Some(id.clone());
+                                        this.interaction.view = None;
+                                        this.rebuild_compare(cx);
+                                    }))
+                            })),
+                    )
+                    .child(
+                        Label::new(t("compare.right", locale))
                             .text_xs()
                             .font_semibold()
                             .text_color(ConsoleColors::to_rgb(colors.muted)),
@@ -2784,21 +3116,16 @@ fn visualize_pane(
                             .flex_row()
                             .flex_wrap()
                             .gap_1()
-                            .children(plot_titles.iter().enumerate().map(|(i, (_id, title))| {
-                                let selected = active_plot_index == Some(i);
-                                Button::new(format!("compare-plot-{i}"))
+                            .children(plot_titles.iter().map(|(id, title)| {
+                                let selected = compare_right_id.as_ref() == Some(id);
+                                let id = id.clone();
+                                Button::new(format!("compare-right-{id}"))
                                     .label(title.clone())
                                     .when(selected, |b| b.primary())
                                     .when(!selected, |b| b.ghost())
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.session.set_active_plot(i);
-                                        if let Some(p) = this.session.active_plot()
-                                            && let Ok(u) = Uuid::parse_str(&p.dataset_id)
-                                        {
-                                            this.selected_dataset = Some(DatasetId(u));
-                                            this.selected_variable = Some(p.variable.clone());
-                                        }
-                                        this.rebuild_plot(cx);
+                                        this.compare.right_plot_id = Some(id.clone());
+                                        this.rebuild_compare(cx);
                                     }))
                             })),
                     ),
@@ -2824,11 +3151,34 @@ fn visualize_pane(
                 .flex_1()
                 .min_h_0()
                 .p_4()
+                .gap_3()
+                .child(plot_surface(
+                    locale,
+                    colors,
+                    &format!("plot-frame-{plot_epoch}"),
+                    plot_image,
+                    true,
+                    cx,
+                ))
+                .when(compare_mode, |el| {
+                    el.child(plot_surface(
+                        locale,
+                        colors,
+                        &format!("plot-frame-right-{plot_epoch}"),
+                        plot_image_right,
+                        false,
+                        cx,
+                    ))
+                })
+        )
+        .child(
+            div()
+                .px_4()
+                .pb_2()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .size_full()
                         .rounded_xl()
                         .border_1()
                         .border_color(cx.theme().border)
@@ -2837,55 +3187,11 @@ fn visualize_pane(
                         } else {
                             colors.panel
                         }))
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .id(ElementId::Name(format!("plot-frame-{plot_epoch}").into()))
-                                .flex_1()
-                                .min_h_0()
-                                .p_3()
-                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                                    let pos = event.position;
-                                    let size = window.viewport_size();
-                                    let u = (f32::from(pos.x) / f32::from(size.width).max(1.0))
-                                        .clamp(0.0, 1.0);
-                                    let v = (f32::from(pos.y) / f32::from(size.height).max(1.0))
-                                        .clamp(0.0, 1.0);
-                                    // Hover and left-drag both probe only; the plot
-                                    // view must not shift while the mouse moves.
-                                    this.probe_at_norm(u, v, cx);
-                                }))
-                                .child(match plot_image {
-                                    Some(image) => gpui_kit::img(image)
-                                        .object_fit(ObjectFit::Contain)
-                                        .size_full()
-                                        .into_any_element(),
-                                    None => div()
-                                        .flex()
-                                        .flex_col()
-                                        .size_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_2()
-                                        .child(
-                                            Label::new(t("plot.empty", locale))
-                                                .text_lg()
-                                                .font_semibold()
-                                                .text_color(ConsoleColors::to_rgb(colors.ink)),
-                                        )
-                                        .child(
-                                            Label::new(t("plot.empty.hint", locale))
-                                                .text_sm()
-                                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                                        )
-                                        .into_any_element(),
-                                }),
-                        )
                         .child(
                             div()
                                 .px_3()
                                 .py_1()
-                                .border_t_1()
+                                .border_b_1()
                                 .border_color(cx.theme().border)
                                 .child(
                                     Label::new(axis_caption)
@@ -2900,31 +3206,126 @@ fn visualize_pane(
                                 .flex_row()
                                 .items_center()
                                 .px_3()
-                                .border_t_1()
-                                .border_color(cx.theme().border)
-                                .overflow_hidden()
                                 .child(
                                     Label::new(probe)
                                         .text_xs()
                                         .font_family(SharedString::from("monospace"))
                                         .text_color(ConsoleColors::to_rgb(colors.muted)),
                                 ),
-                        ),
-                ),
+                        )
+                )
         )
-                .when(has_error, |el| {
-                    el.child(
-                        div()
-                            .px_3()
-                            .py_1()
-                            .bg(rgb(0x3B1111))
-                            .child(Label::new(error).text_xs().text_color(rgb(0xFFB4B4))),
-                    )
-                }),
+        .when(has_error, |el| {
+            el.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .bg(rgb(0x3B1111))
+                    .child(Label::new(error).text_xs().text_color(rgb(0xFFB4B4))),
+            )
+        }),
         )
         .when(!compare_mode && has_plot, |el| {
             el.child(plot_inspector_panel(locale, colors, inspector, cx))
         })
+}
+
+fn plot_surface(
+    locale: Locale,
+    colors: &ConsoleColors,
+    frame_id: &str,
+    plot_image: Option<Arc<RenderImage>>,
+    interactive: bool,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let frame_id = frame_id.to_string();
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .rounded_xl()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(ConsoleColors::to_rgb(if cx.theme().is_dark() {
+            colors.hero_a
+        } else {
+            colors.panel
+        }))
+        .overflow_hidden()
+        .child(
+            div()
+                .id(ElementId::Name(frame_id.into()))
+                .flex_1()
+                .min_h_0()
+                .p_3()
+                .when(interactive, |el| {
+                    el.on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                        let pos = event.position;
+                        let size = window.viewport_size();
+                        let u = (f32::from(pos.x) / f32::from(size.width).max(1.0)).clamp(0.0, 1.0);
+                        let v = (f32::from(pos.y) / f32::from(size.height).max(1.0)).clamp(0.0, 1.0);
+                        // Shift+drag pans; otherwise hover/left-drag probes only.
+                        if event.modifiers.shift && event.dragging() {
+                            if let Some((lu, lv)) = this.pan_last {
+                                this.pan_plot((u - lu) as f64, (lv - v) as f64, cx);
+                            }
+                            this.pan_last = Some((u, v));
+                        } else {
+                            this.pan_last = None;
+                            this.probe_at_norm(u, v, cx);
+                        }
+                    }))
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                        let dy = match event.delta {
+                            ScrollDelta::Pixels(p) => f32::from(p.y),
+                            ScrollDelta::Lines(l) => l.y,
+                        };
+                        let factor: f64 = if dy < 0.0 {
+                            0.9
+                        } else if dy > 0.0 {
+                            1.1
+                        } else {
+                            1.0
+                        };
+                        if (factor - 1.0).abs() > f64::EPSILON {
+                            let pos = event.position;
+                            let size = window.viewport_size();
+                            let fx = (f32::from(pos.x) / f32::from(size.width).max(1.0)).clamp(0.0, 1.0)
+                                as f64;
+                            let fy = (f32::from(pos.y) / f32::from(size.height).max(1.0)).clamp(0.0, 1.0)
+                                as f64;
+                            this.zoom_plot(factor, fx, fy, cx);
+                        }
+                    }))
+                })
+                .child(match plot_image {
+                    Some(image) => gpui_kit::img(image)
+                        .object_fit(ObjectFit::Contain)
+                        .size_full()
+                        .into_any_element(),
+                    None => div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(
+                            Label::new(t("plot.empty", locale))
+                                .text_lg()
+                                .font_semibold()
+                                .text_color(ConsoleColors::to_rgb(colors.ink)),
+                        )
+                        .child(
+                            Label::new(t("plot.empty.hint", locale))
+                                .text_sm()
+                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                        )
+                        .into_any_element(),
+                }),
+        )
 }
 
 fn plot_inspector_panel(
@@ -3098,6 +3499,18 @@ fn plot_inspector_panel(
                                                     }
                                                 }),
                                         );
+                                }
+                                if plot_capability.vector {
+                                    menu = menu.item(
+                                        PopupMenuItem::new(t("action.vector", locale)).on_click({
+                                            let app = app.clone();
+                                            move |_, _, cx| {
+                                                app.update(cx, |this, cx| {
+                                                    this.plot_vector_speed(cx);
+                                                });
+                                            }
+                                        }),
+                                    );
                                 }
                                 menu
                             }
