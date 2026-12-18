@@ -1,6 +1,14 @@
 //! 2D heatmap drawing onto a CPU framebuffer.
 
+mod coastline;
+mod digits;
+mod vector;
+
+pub use coastline::draw_coastlines;
+pub use vector::render_vector_overlay;
+
 use data_core::DataArray;
+use digits::draw_text_5x7;
 use plot_core::{PlotDocument, PlotInsets, PlotKind, build_ticks};
 use plot_interaction::ViewTransform;
 use render_api::{Framebuffer, PlotRenderer, Rgba};
@@ -93,6 +101,9 @@ impl HeatmapPlot {
             }
         }
 
+        // Coastline basemap on geographic axes (over field, under colorbar).
+        draw_coastlines(fb, x_lo, x_hi, y_lo, y_hi, plot_x0, plot_y0, plot_w, plot_h);
+
         // Contour overlays via the `contour` crate (d3-contour / smoothed isolines).
         if matches!(doc.kind, PlotKind::Contour) {
             draw_contours(fb, data, ny, nx, values, vmin, vmax, plot_x0, plot_y0, plot_w, plot_h, x_lo, x_hi, y_lo, y_hi);
@@ -109,6 +120,16 @@ impl HeatmapPlot {
             for x in cb_x0..cb_x1 {
                 fb.set(x, y, color);
             }
+        }
+
+        // Colorbar ticks + labels (y inverted: vmax at top).
+        let ticks = build_ticks(vmin, vmax, plot_y1, plot_y0, 5);
+        let tick_color = Rgba::rgb(210, 216, 224);
+        for tick in &ticks {
+            let y = tick.position.round() as i32;
+            fb.line(cb_x1, y, cb_x1 + 5, y, tick_color);
+            // Vertically center the 7px glyph on the tick.
+            draw_text_5x7(fb, cb_x1 + 7, y - 3, &tick.label, tick_color);
         }
 
         let border = Rgba::rgb(90, 100, 115);
@@ -141,8 +162,6 @@ impl HeatmapPlot {
             border,
         );
 
-        let _ = build_ticks(vmin, vmax, plot_y1, plot_y0, 5);
-        let _ = (x_lo, x_hi, y_lo, y_hi);
         renderer
     }
 

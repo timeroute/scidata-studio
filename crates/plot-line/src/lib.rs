@@ -292,6 +292,7 @@ mod tests {
             x_dim: Some("x".into()),
             vmin: None,
             vmax: None,
+            vector_uv: None,
         };
         let _ = LinePlot::render(&doc, &data, 320, 240);
     }

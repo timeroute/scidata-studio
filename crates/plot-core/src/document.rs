@@ -61,6 +61,9 @@ pub struct PlotDocument {
     pub x_dim: Option<String>,
     pub vmin: Option<f64>,
     pub vmax: Option<f64>,
+    /// Optional U/V variable names for a quiver / vector overlay on heatmaps.
+    #[serde(default)]
+    pub vector_uv: Option<(String, String)>,
 }
 
 impl PlotDocument {
@@ -87,6 +90,7 @@ impl PlotDocument {
             x_dim: None,
             vmin: None,
             vmax: None,
+            vector_uv: None,
         }
     }
 
@@ -119,6 +123,7 @@ impl PlotDocument {
             x_dim,
             vmin: None,
             vmax: None,
+            vector_uv: None,
         }
     }
 
