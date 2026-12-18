@@ -124,7 +124,7 @@ a {
   inset: 0;
   background:
     linear-gradient(110deg, rgba(247, 251, 250, 0.94) 0%, rgba(247, 251, 250, 0.72) 42%, rgba(247, 251, 250, 0.28) 100%),
-    url("screenshots/en-light-plot.png") center / cover no-repeat;
+    url("screenshots/en-light-data.png") center / cover no-repeat;
   transform: scale(1.02);
   animation: hero-drift 18s ease-in-out infinite alternate;
 }
@@ -132,7 +132,7 @@ a {
 .hero-media.is-zh {
   background-image:
     linear-gradient(110deg, rgba(247, 251, 250, 0.94) 0%, rgba(247, 251, 250, 0.72) 42%, rgba(247, 251, 250, 0.28) 100%),
-    url("screenshots/zh-light-plot.png");
+    url("screenshots/zh-light-data.png");
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
