@@ -19,6 +19,81 @@ mkdir -p dist
 rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}" "dist/dmgroot-${ASSET}" \
   "dist/SciData Studio.app"
 
+# Bundle NetCDF/HDF5 (+ sz/aec) next to the binary so .deb/.rpm install on
+# Ubuntu 22.04–25.04+ and Fedora without matching distro SONAME packages.
+# Do NOT vendor libc/OpenSSL/curl/ICU — keep those as system Depends.
+linux_should_bundle_lib() {
+  case "$1" in
+    libnetcdf.so*|libhdf5*.so*|libsz.so*|libaec.so*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+bundle_linux_private_libs() {
+  local bin="$1"
+  local libdir="$2"
+  local seen_file queue_file cur line soname path dest
+  if ! command -v patchelf >/dev/null 2>&1; then
+    echo "patchelf is required to bundle NetCDF/HDF5 into Linux packages" >&2
+    exit 1
+  fi
+  mkdir -p "$libdir"
+  seen_file="$(mktemp)"
+  queue_file="$(mktemp)"
+  printf '%s\n' "$bin" > "$queue_file"
+
+  while [[ -s "$queue_file" ]]; do
+    cur="$(head -n 1 "$queue_file")"
+    tail -n +2 "$queue_file" > "${queue_file}.rest"
+    mv "${queue_file}.rest" "$queue_file"
+
+    while IFS= read -r line; do
+      # ldd lines: "libfoo.so.N => /path/libfoo.so.N (0x...)" or "libfoo.so.N => not found"
+      soname="$(awk '{print $1}' <<<"$line")"
+      path="$(awk '{print $3}' <<<"$line")"
+      [[ -n "$soname" ]] || continue
+      linux_should_bundle_lib "$soname" || continue
+      if grep -Fxq -- "$soname" "$seen_file" 2>/dev/null; then
+        continue
+      fi
+      echo "$soname" >> "$seen_file"
+      if [[ -z "$path" || "$path" == "not" || ! -f "$path" ]]; then
+        echo "missing required library for packaging: $soname" >&2
+        exit 1
+      fi
+      dest="${libdir}/${soname}"
+      cp -L "$path" "$dest"
+      chmod 0755 "$dest"
+      echo "$dest" >> "$queue_file"
+    done < <(ldd "$cur" 2>/dev/null || true)
+  done
+
+  patchelf --set-rpath '$ORIGIN/../lib/scidata-studio' "$bin"
+  find "$libdir" -maxdepth 1 -type f -name '*.so*' -print0 \
+    | while IFS= read -r -d '' dest; do
+      patchelf --set-rpath '$ORIGIN' "$dest"
+    done
+
+  echo "Bundled private libs into ${libdir}:"
+  ls -lh "$libdir"
+  # Smoke: with only the private dir on the library path, NEEDED scientific
+  # libs must resolve (system libs still come from the builder).
+  if ! ldd "$bin" | awk '
+    /libnetcdf\.so|libhdf5/ {
+      if ($0 ~ /not found/) { bad=1; print }
+      else if ($3 ~ /\/lib\/scidata-studio\// || $3 ~ /scidata-studio\//) { ok=1 }
+      else { print "unexpected resolution:", $0; bad=1 }
+    }
+    END { exit bad || !ok }
+  '; then
+    echo "bundled NetCDF/HDF5 did not resolve via RPATH" >&2
+    ldd "$bin" >&2 || true
+    exit 1
+  fi
+
+  rm -f "$seen_file" "$queue_file" "${queue_file}.rest"
+}
+
 if [[ "$(uname -s)" == "Linux" ]]; then
   case "$ASSET" in
     linux-x86_64) NFPM_ARCH="amd64" ;;
@@ -36,6 +111,7 @@ if [[ "$(uname -s)" == "Linux" ]]; then
 
   PKGROOT="$(pwd)/dist/pkgroot"
   mkdir -p "$PKGROOT/usr/bin" \
+    "$PKGROOT/usr/lib/scidata-studio" \
     "$PKGROOT/usr/share/icons/hicolor/256x256/apps" \
     "$PKGROOT/usr/share/icons/hicolor/128x128/apps" \
     "$PKGROOT/usr/share/icons/hicolor/64x64/apps" \
@@ -43,6 +119,9 @@ if [[ "$(uname -s)" == "Linux" ]]; then
     "$PKGROOT/usr/share/icons/hicolor/32x32/apps" \
     "$PKGROOT/usr/share/pixmaps"
   install -m 0755 "$BIN" "$PKGROOT/usr/bin/scidata-studio"
+  bundle_linux_private_libs \
+    "$PKGROOT/usr/bin/scidata-studio" \
+    "$PKGROOT/usr/lib/scidata-studio"
   install -m 0644 resources/icons/scidata-studio-256.png \
     "$PKGROOT/usr/share/icons/hicolor/256x256/apps/scidata-studio.png"
   install -m 0644 resources/icons/scidata-studio-128.png \

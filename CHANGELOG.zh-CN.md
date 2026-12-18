@@ -13,6 +13,10 @@
 
 当前工作台的首个公开 GitHub Release。
 
+### 修复
+
+- Linux `.deb` / `.rpm` 将 NetCDF/HDF5 打包到 `/usr/lib/scidata-studio`，避免在 Ubuntu 25.04+（`libnetcdf22`）等 SONAME 与构建镜像不一致的发行版上无法安装
+
 ### 新增
 
 - 绘图滚轮缩放、Shift 拖拽平移、重置视图；色标刻度（对比度增强）

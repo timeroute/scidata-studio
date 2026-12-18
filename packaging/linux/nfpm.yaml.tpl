@@ -18,6 +18,10 @@ contents:
     dst: /usr/bin/scidata-studio
     file_info:
       mode: 0755
+  # Private NetCDF/HDF5 stack (RPATH $ORIGIN/../lib/scidata-studio).
+  - src: __PKGROOT__/usr/lib/scidata-studio
+    dst: /usr/lib/scidata-studio
+    type: tree
   - src: __DESKTOP__
     dst: /usr/share/applications/scidata-studio.desktop
   - src: __PKGROOT__/usr/share/pixmaps/scidata-studio.png
@@ -42,22 +46,26 @@ rpm:
   compression: gzip
 overrides:
   deb:
+    # NetCDF/HDF5 are vendored under /usr/lib/scidata-studio (SONAMEs diverge
+    # across Ubuntu 22.04 / 24.04 / 25.04+). Keep only desktop runtime deps.
     depends:
-      - libnetcdf19 | libnetcdf19t64 | libnetcdf18
-      - libhdf5-103-1t64 | libhdf5-103-1 | libhdf5-103 | libhdf5-200
       - libfontconfig1
       - libfreetype6
       - libxkbcommon0
       - libxcb1
       - libwayland-client0
+      - libcurl4 | libcurl3t64 | libcurl3-gnutls
+      - libxml2
+      - zlib1g
       - mesa-vulkan-drivers | vulkan-icd
   rpm:
     depends:
-      - netcdf
-      - hdf5
       - fontconfig
       - freetype
       - libxkbcommon
       - libxcb
       - libwayland-client
+      - libcurl
+      - libxml2
+      - zlib
       - mesa-vulkan-drivers

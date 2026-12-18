@@ -11,3 +11,4 @@
 !/tests/data/.gitkeep
 !/tests/data/README.md
 !/tests/data/wrfout_demo.nc
+dist/

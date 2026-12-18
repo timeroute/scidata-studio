@@ -101,6 +101,7 @@ jobs:
             libwayland-dev \
             libnetcdf-dev libhdf5-dev \
             mesa-vulkan-drivers \
+            patchelf \
             rpm
           # nfpm builds both .deb and .rpm from one config
           NFPM_VER=2.41.3

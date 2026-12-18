@@ -87,7 +87,13 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Then launch with `scidata-studio`. Packages depend on system NetCDF/HDF5 and a Vulkan ICD (e.g. `mesa-vulkan-drivers`).
+Linux installers **vendor NetCDF / HDF5** under `/usr/lib/scidata-studio`
+(same idea as the macOS `.app` Frameworks bundle), so they install on Ubuntu
+22.04 through 25.04+ and Fedora without matching distro `libnetcdfNN` /
+`libhdf5-…` package names. Desktop libraries (fontconfig, Wayland, curl, …)
+still come from the system.
+
+Then launch with `scidata-studio`. Packages still need a Vulkan ICD (e.g. `mesa-vulkan-drivers`) and common desktop libs from the OS.
 
 ### China mirror (Gitee)
 
