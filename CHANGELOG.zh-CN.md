@@ -15,7 +15,7 @@
 
 ### 修复
 
-- Linux `.deb` / `.rpm` 将 NetCDF/HDF5 打包到 `/usr/lib/scidata-studio`，避免在 Ubuntu 25.04+（`libnetcdf22`）等 SONAME 与构建镜像不一致的发行版上无法安装
+- Linux `.deb` / `.rpm` 将 NetCDF/HDF5 依赖树（含 libxml2/curl）打包到 `/usr/lib/scidata-studio`，兼容 Ubuntu 25.10+（`libxml2` → `libxml2-16`）
 
 ### 新增
 

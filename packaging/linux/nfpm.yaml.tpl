@@ -46,17 +46,17 @@ rpm:
   compression: gzip
 overrides:
   deb:
-    # NetCDF/HDF5 are vendored under /usr/lib/scidata-studio (SONAMEs diverge
-    # across Ubuntu 22.04 / 24.04 / 25.04+). Keep only desktop runtime deps.
+    # Data stack (NetCDF/HDF5/xml2/curl/…) is vendored under
+    # /usr/lib/scidata-studio — Ubuntu 25.10 dropped libxml2 for libxml2-16
+    # with a new SONAME, so Declaring those as Depends cannot work. Only keep
+    # desktop/display packages here.
     depends:
       - libfontconfig1
       - libfreetype6
       - libxkbcommon0
+      - libxkbcommon-x11-0
       - libxcb1
       - libwayland-client0
-      - libcurl4 | libcurl3t64 | libcurl3-gnutls
-      - libxml2
-      - zlib1g
       - mesa-vulkan-drivers | vulkan-icd
   rpm:
     depends:
@@ -65,7 +65,4 @@ overrides:
       - libxkbcommon
       - libxcb
       - libwayland-client
-      - libcurl
-      - libxml2
-      - zlib
       - mesa-vulkan-drivers

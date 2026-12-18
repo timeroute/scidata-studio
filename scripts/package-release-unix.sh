@@ -19,13 +19,24 @@ mkdir -p dist
 rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}" "dist/dmgroot-${ASSET}" \
   "dist/SciData Studio.app"
 
-# Bundle NetCDF/HDF5 (+ sz/aec) next to the binary so .deb/.rpm install on
-# Ubuntu 22.04–25.04+ and Fedora without matching distro SONAME packages.
-# Do NOT vendor libc/OpenSSL/curl/ICU — keep those as system Depends.
-linux_should_bundle_lib() {
+# Vendor the NetCDF/HDF5 dependency closure (xml2, curl, ICU, ssl, …) next to
+# the binary. Ubuntu 25.10 renamed libxml2 → libxml2-16 (SONAME .so.16); a
+# Depends line cannot bridge that ABI break. Keep only glibc/gcc + desktop GUI
+# libs on the OS — those package names stay relatively stable.
+linux_keep_on_system() {
   case "$1" in
-    libnetcdf.so*|libhdf5*.so*|libsz.so*|libaec.so*) return 0 ;;
-    *) return 1 ;;
+    linux-vdso.so*|ld-linux*|libc.so*|libm.so*|libdl.so*|libpthread.so*|\
+    librt.so*|libutil.so*|libresolv.so*|libnss_*.so*|libgcc_s.so*|libstdc++.so.*)
+      return 0
+      ;;
+    # Desktop / display stack — declared in nfpm Depends / Recommends.
+    libxcb*.so*|libxkbcommon*.so*|libX*.so*|libwayland*.so*|libfontconfig*.so*|\
+    libfreetype*.so*|libpng*.so*|libglib-*.so*|libpcre*.so*|libffi.so*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
   esac
 }
 
@@ -48,11 +59,13 @@ bundle_linux_private_libs() {
     mv "${queue_file}.rest" "$queue_file"
 
     while IFS= read -r line; do
-      # ldd lines: "libfoo.so.N => /path/libfoo.so.N (0x...)" or "libfoo.so.N => not found"
+      # Only "name => path" rows — skip the bare ld-linux interpreter line.
+      [[ "$line" == *"=>"* ]] || continue
       soname="$(awk '{print $1}' <<<"$line")"
       path="$(awk '{print $3}' <<<"$line")"
+      soname="$(basename "$soname")"
       [[ -n "$soname" ]] || continue
-      linux_should_bundle_lib "$soname" || continue
+      linux_keep_on_system "$soname" && continue
       if grep -Fxq -- "$soname" "$seen_file" 2>/dev/null; then
         continue
       fi
@@ -76,17 +89,15 @@ bundle_linux_private_libs() {
 
   echo "Bundled private libs into ${libdir}:"
   ls -lh "$libdir"
-  # Smoke: with only the private dir on the library path, NEEDED scientific
-  # libs must resolve (system libs still come from the builder).
   if ! ldd "$bin" | awk '
-    /libnetcdf\.so|libhdf5/ {
+    /libnetcdf\.so|libhdf5|libxml2\.so/ {
       if ($0 ~ /not found/) { bad=1; print }
-      else if ($3 ~ /\/lib\/scidata-studio\// || $3 ~ /scidata-studio\//) { ok=1 }
+      else if ($3 ~ /scidata-studio\//) { ok=1 }
       else { print "unexpected resolution:", $0; bad=1 }
     }
     END { exit bad || !ok }
   '; then
-    echo "bundled NetCDF/HDF5 did not resolve via RPATH" >&2
+    echo "bundled NetCDF stack did not resolve via RPATH" >&2
     ldd "$bin" >&2 || true
     exit 1
   fi

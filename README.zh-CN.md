@@ -87,10 +87,10 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Linux 安装包会把 **NetCDF / HDF5 私有库**放进 `/usr/lib/scidata-studio`
-（与 macOS `.app` 的 Frameworks 打包同思路），因此在 Ubuntu 22.04–25.04+
-与 Fedora 上安装时，不再要求发行版提供同名的 `libnetcdfNN` /
-`libhdf5-…` 包。桌面相关库（fontconfig、Wayland、curl 等）仍使用系统库。
+Linux 安装包会把 **NetCDF / HDF5 依赖树**（含 libxml2、curl、ICU 等）放进
+`/usr/lib/scidata-studio`（与 macOS `.app` Frameworks 同思路），避免
+Ubuntu 25.10+ 将 `libxml2` 换成 `libxml2-16`（SONAME 变更）导致无法安装。
+仅桌面相关库（fontconfig、Wayland、xkbcommon 等）仍使用系统库。
 
 安装后执行 `scidata-studio`。仍需系统提供 Vulkan ICD（如 `mesa-vulkan-drivers`）以及常见桌面运行库。
 
