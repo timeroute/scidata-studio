@@ -15,7 +15,7 @@
 
 ### 修复
 
-- Linux `.deb` / `.rpm` 将几乎全部共享库打包到 `/usr/lib/scidata-studio`（仅 glibc/libgcc 用系统库），兼容 Ubuntu 26.04 等会改名依赖包的发行版
+- Linux `.deb` / `.rpm` 以 Ubuntu 24.04+ 为基线；只把精简 NetCDF/HDF5（无 libxml2/DAP）打进 `/usr/lib/scidata-studio`，体积更小且避免 26.04 等发行版改名包导致无法安装
 
 ### 新增
 

@@ -19,21 +19,14 @@ mkdir -p dist
 rm -rf dist/pkgroot "dist/scidata-studio-${VERSION}-${ASSET}" "dist/dmgroot-${ASSET}" \
   "dist/SciData Studio.app"
 
-# Vendor nearly the entire shared-library closure next to the binary so one
-# .deb/.rpm works across Ubuntu 22.04 → 26.04+ (and Fedora) without chasing
-# renamed packages (libnetcdfNN, libxml2 → libxml2-16, …).
-# Only the glibc / ELF interpreter / compiler runtime stay on the OS — those
-# must match the kernel and must not be duplicated. GPU Vulkan ICDs stay as
-# Recommends (driver-specific; wrong to ship one Mesa build for every GPU).
-linux_keep_on_system() {
+# Linux packages target Ubuntu 24.04+ / recent Fedora. Bundle only the
+# scientific SONAMEs that drift across that range (libnetcdf.so.19 vs .22).
+# Build against a minimal libnetcdf (no XML/DAP) so we do not also need
+# libxml2/ICU. Desktop + curl/ssl stay on the OS (stable on 24.04+).
+linux_should_bundle_lib() {
   case "$1" in
-    linux-vdso.so*|ld-linux*|libc.so*|libm.so*|libdl.so*|libpthread.so*|\
-    librt.so*|libutil.so*|libresolv.so*|libnss_*.so*|libgcc_s.so*|libstdc++.so.*)
-      return 0
-      ;;
-    *)
-      return 1
-      ;;
+    libnetcdf.so*|libhdf5*.so*|libsz.so*|libaec.so*) return 0 ;;
+    *) return 1 ;;
   esac
 }
 
@@ -62,7 +55,7 @@ bundle_linux_private_libs() {
       path="$(awk '{print $3}' <<<"$line")"
       soname="$(basename "$soname")"
       [[ -n "$soname" ]] || continue
-      linux_keep_on_system "$soname" && continue
+      linux_should_bundle_lib "$soname" || continue
       if grep -Fxq -- "$soname" "$seen_file" 2>/dev/null; then
         continue
       fi
@@ -86,15 +79,22 @@ bundle_linux_private_libs() {
 
   echo "Bundled private libs into ${libdir}:"
   ls -lh "$libdir"
-  if ! ldd "$bin" | awk '
-    /not found/ { bad=1; print }
-    /libnetcdf\.so|libxkbcommon\.so|libxml2\.so/ {
-      if ($3 ~ /scidata-studio\//) ok++
+  # Ignore build-time LD_LIBRARY_PATH so RUNPATH is what we verify.
+  if env -u LD_LIBRARY_PATH ldd "$bin" | grep -E 'libxml2\.so'; then
+    echo "refusing to ship a binary that still needs libxml2 (use minimal netcdf)" >&2
+    env -u LD_LIBRARY_PATH ldd "$bin" >&2
+    exit 1
+  fi
+  if ! env -u LD_LIBRARY_PATH ldd "$bin" | awk '
+    /libnetcdf\.so|libhdf5_serial\.so/ {
+      if ($0 ~ /not found/) { bad=1; print }
+      else if ($3 ~ /scidata-studio\//) { ok=1 }
+      else { print "unexpected resolution:", $0; bad=1 }
     }
-    END { exit bad || ok < 2 }
+    END { exit bad || !ok }
   '; then
-    echo "bundled private libs did not resolve via RPATH" >&2
-    ldd "$bin" >&2 || true
+    echo "bundled NetCDF/HDF5 did not resolve via RPATH" >&2
+    env -u LD_LIBRARY_PATH ldd "$bin" >&2 || true
     exit 1
   fi
 

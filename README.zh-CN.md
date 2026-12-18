@@ -87,11 +87,10 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Linux 安装包会把 **几乎全部共享库**（NetCDF/HDF5、libxml2、curl、ICU、
-xkbcommon 等）放进 `/usr/lib/scidata-studio`（与 macOS `.app` Frameworks
-同思路），因此同一份 `.deb` 可在 Ubuntu 22.04–26.04+ 安装，不必追发行版
-改名的包。仅 glibc / libgcc 仍用系统库。Vulkan ICD（如
-`mesa-vulkan-drivers`）为推荐依赖，不作为硬性安装条件。
+Linux `.deb` / `.rpm` 支持 **Ubuntu 24.04+**（以及较新的 Fedora）。安装包只把
+NetCDF/HDF5 放进 `/usr/lib/scidata-studio`（构建时关闭 libxml2/DAP，体积更小），
+不硬依赖会随发行版改名的 `libnetcdfNN` / `libxml2`。Vulkan ICD（如
+`mesa-vulkan-drivers`）为推荐依赖。
 
 安装后执行 `scidata-studio`。
 

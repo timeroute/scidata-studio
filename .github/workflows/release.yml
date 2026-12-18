@@ -30,7 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          # Ubuntu 24.04+ is the supported Linux baseline for .deb/.rpm.
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             asset: linux-x86_64
             formats: deb,rpm
@@ -99,7 +100,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libwayland-dev \
-            libnetcdf-dev libhdf5-dev \
+            libhdf5-dev zlib1g-dev \
             mesa-vulkan-drivers \
             patchelf \
             rpm
@@ -118,9 +119,15 @@ jobs:
           mkdir -p "$HDF5_DIR/include" "$HDF5_DIR/lib"
           ln -sfn /usr/include/hdf5/serial/* "$HDF5_DIR/include/"
           ln -sfn "$HDF5_LIB" "$HDF5_DIR/lib/libhdf5.so"
+          # Minimal NetCDF (no XML/DAP) — avoids shipping libxml2/ICU in the .deb.
+          NETCDF_PREFIX="${RUNNER_TEMP}/netcdf-minimal"
+          bash scripts/build-minimal-netcdf.sh "$NETCDF_PREFIX"
           echo "HDF5_DIR=$HDF5_DIR" >> "$GITHUB_ENV"
-          echo "CPATH=$HDF5_DIR/include:${CPATH:-}" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=$HDF5_DIR/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "NETCDF_DIR=$NETCDF_PREFIX" >> "$GITHUB_ENV"
+          echo "CPATH=$NETCDF_PREFIX/include:$HDF5_DIR/include:${CPATH:-}" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$NETCDF_PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$NETCDF_PREFIX/lib:$HDF5_DIR/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$NETCDF_PREFIX/lib:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
 
       # Homebrew on macos-15-intel regularly stalls for 20–60+ minutes. Prefer
       # conda-forge bottles for NetCDF/HDF5; keep a tiny brew install only for

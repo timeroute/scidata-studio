@@ -15,7 +15,7 @@ First public GitHub release of the current workbench.
 
 ### Fixed
 
-- Linux `.deb` / `.rpm` vendor nearly all shared libs under `/usr/lib/scidata-studio` (data + UI stacks; glibc/libgcc only from the OS), so install works on Ubuntu 26.04 and other releases that rename packages like `libxml2` → `libxml2-16`
+- Linux `.deb` / `.rpm` target Ubuntu 24.04+; vendor only NetCDF/HDF5 (minimal NetCDF build without libxml2/DAP) under `/usr/lib/scidata-studio` so installs stay small and avoid renamed distro packages on 26.04
 
 ### Added
 

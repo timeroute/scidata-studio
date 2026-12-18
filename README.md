@@ -87,12 +87,11 @@ sudo dnf install ./scidata-studio-*-1.x86_64.rpm
 sudo dnf install ./scidata-studio-*-1.aarch64.rpm
 ```
 
-Linux installers **vendor nearly all shared libraries** under
-`/usr/lib/scidata-studio` (NetCDF/HDF5, libxml2, curl, ICU, xkbcommon, …) —
-same idea as the macOS `.app` Frameworks bundle — so one `.deb` works on
-Ubuntu 22.04 through 26.04+ without chasing renamed packages. Only glibc /
-libgcc stay on the OS. A Vulkan ICD (e.g. `mesa-vulkan-drivers`) is
-recommended for the GPU, not hard-required at install time.
+Linux `.deb` / `.rpm` support **Ubuntu 24.04+** (and recent Fedora). They
+vendor only NetCDF/HDF5 under `/usr/lib/scidata-studio` (built without
+libxml2/DAP so the package stays small) and do not hard-depend on
+distro-specific `libnetcdfNN` / `libxml2` package names. A Vulkan ICD
+(e.g. `mesa-vulkan-drivers`) is recommended.
 
 Then launch with `scidata-studio`.
 
