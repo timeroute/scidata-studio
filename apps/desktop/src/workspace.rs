@@ -995,7 +995,7 @@ impl StudioApp {
                 .plots()
                 .iter()
                 .find(|p| p.id == *plot_id)
-                .map(|p| format!("{} · {}", p.kind.as_str(), p.style.title))
+                .map(|p| plot_tab_label(p, self.locale))
                 .unwrap_or_else(|| t("tab.plot", self.locale).to_string()),
             ContentTab::Compare => t("tab.compare", self.locale).to_string(),
         }
@@ -1802,7 +1802,7 @@ impl Render for StudioApp {
                     .unwrap_or_else(|| "…".into());
                 (
                     p.id.clone(),
-                    format!("{} · {} · {}", ds_name, p.kind.as_str(), p.style.title),
+                    format!("{} · {}", ds_name, plot_tab_label(p, self.locale)),
                 )
             })
             .collect();
@@ -2012,9 +2012,7 @@ fn workbench(model: WorkbenchModel<'_>, cx: &mut Context<StudioApp>) -> impl Int
                 t("meta.fields", locale)
             )
         }),
-        Some(ContentTab::Plot { .. }) => active_plot.map(|p| {
-            format!("{} · {} · {}", p.kind.as_str(), p.variable, p.style.title)
-        }),
+        Some(ContentTab::Plot { .. }) => active_plot.map(|p| plot_tab_label(p, locale)),
         Some(ContentTab::Compare) => Some(t("tab.compare", locale).to_string()),
         None => None,
     };
@@ -2450,8 +2448,7 @@ fn home_pane(
     colors: &ConsoleColors,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    // Workbench welcome: brand + one purpose line + primary open action.
-    // Keep meta as a quiet footer — not an About card.
+    // Brand-first welcome: product name, one short line, one CTA.
     let formats = t("status.formats", locale);
     div()
         .id("home-pane")
@@ -2470,19 +2467,13 @@ fn home_pane(
                 .justify_center()
                 .px_10()
                 .py_8()
-                .gap_7()
+                .gap_6()
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_3()
-                        .max_w(px(560.))
-                        .child(
-                            Label::new(t("home.kicker", locale))
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(colors.accent_rgb()),
-                        )
+                        .gap_2()
+                        .max_w(px(480.))
                         .child(
                             Label::new(APP_NAME)
                                 .text_3xl()
@@ -2491,70 +2482,17 @@ fn home_pane(
                         )
                         .child(
                             Label::new(t("home.lead", locale))
-                                .text_base()
-                                .text_color(ConsoleColors::to_rgb(colors.muted)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            Button::new("home-open")
-                                .label(t("action.open", locale))
-                                .icon(IconName::FolderOpen)
-                                .primary()
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.open_file(window, cx)),
-                                ),
-                        )
-                        .child(
-                            Label::new(t("drop.hint", locale))
                                 .text_sm()
                                 .text_color(ConsoleColors::to_rgb(colors.muted)),
                         ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap_8()
-                        .children(
-                            [
-                                ("01", "home.step1.title", "home.step1.body"),
-                                ("02", "home.step2.title", "home.step2.body"),
-                                ("03", "home.step3.title", "home.step3.body"),
-                            ]
-                            .into_iter()
-                            .map(|(num, title_key, body_key)| {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .min_w(px(140.))
-                                    .max_w(px(200.))
-                                    .child(
-                                        Label::new(num)
-                                            .text_xs()
-                                            .font_family(SharedString::from("monospace"))
-                                            .text_color(colors.accent_rgb()),
-                                    )
-                                    .child(
-                                        Label::new(t(title_key, locale))
-                                            .text_sm()
-                                            .font_semibold()
-                                            .text_color(ConsoleColors::to_rgb(colors.ink)),
-                                    )
-                                    .child(
-                                        Label::new(t(body_key, locale))
-                                            .text_xs()
-                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
-                                    )
-                            }),
+                    Button::new("home-open")
+                        .label(t("action.open", locale))
+                        .icon(IconName::FolderOpen)
+                        .primary()
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_file(window, cx)),
                         ),
                 ),
         )
@@ -2653,11 +2591,6 @@ fn inspect_pane(
                 .overflow_x_hidden()
                 .p_5()
                 .gap_4()
-                .child(
-                    Label::new(t("browse.hint", locale))
-                        .text_sm()
-                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                )
                 .child(match dataset {
                     None => div()
                         .flex()
@@ -3109,7 +3042,7 @@ fn visualize_pane(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_2()
                     .px_3()
                     .py_2()
                     .border_b_1()
@@ -3118,15 +3051,9 @@ fn visualize_pane(
                         div()
                             .flex()
                             .flex_row()
-                            .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(
-                                Label::new(t("compare.left", locale))
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(ConsoleColors::to_rgb(colors.muted)),
-                            )
+                            .child(div().flex_1())
                             .child(
                                 Button::new("compare-link-time")
                                     .label(if compare_link_time {
@@ -3146,46 +3073,70 @@ fn visualize_pane(
                         div()
                             .flex()
                             .flex_row()
-                            .flex_wrap()
-                            .gap_1()
-                            .children(plot_titles.iter().map(|(id, title)| {
-                                let selected = compare_left_id.as_ref() == Some(id);
-                                let id = id.clone();
-                                Button::new(format!("compare-left-{id}"))
-                                    .label(title.clone())
-                                    .when(selected, |b| b.primary())
-                                    .when(!selected, |b| b.ghost())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.compare.left_plot_id = Some(id.clone());
-                                        this.interaction.view = None;
-                                        this.rebuild_compare(cx);
-                                    }))
-                            })),
-                    )
-                    .child(
-                        Label::new(t("compare.right", locale))
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Label::new(t("compare.left", locale))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(ConsoleColors::to_rgb(colors.muted))
+                                    .w(px(28.)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .flex_1()
+                                    .children(plot_titles.iter().map(|(id, title)| {
+                                        let selected = compare_left_id.as_ref() == Some(id);
+                                        let id = id.clone();
+                                        Button::new(format!("compare-left-{id}"))
+                                            .label(title.clone())
+                                            .when(selected, |b| b.primary())
+                                            .when(!selected, |b| b.ghost())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.compare.left_plot_id = Some(id.clone());
+                                                this.interaction.view = None;
+                                                this.rebuild_compare(cx);
+                                            }))
+                                    })),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .flex_wrap()
-                            .gap_1()
-                            .children(plot_titles.iter().map(|(id, title)| {
-                                let selected = compare_right_id.as_ref() == Some(id);
-                                let id = id.clone();
-                                Button::new(format!("compare-right-{id}"))
-                                    .label(title.clone())
-                                    .when(selected, |b| b.primary())
-                                    .when(!selected, |b| b.ghost())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.compare.right_plot_id = Some(id.clone());
-                                        this.rebuild_compare(cx);
-                                    }))
-                            })),
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Label::new(t("compare.right", locale))
+                                    .text_xs()
+                                    .font_semibold()
+                                    .text_color(ConsoleColors::to_rgb(colors.muted))
+                                    .w(px(28.)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .gap_1()
+                                    .flex_1()
+                                    .children(plot_titles.iter().map(|(id, title)| {
+                                        let selected = compare_right_id.as_ref() == Some(id);
+                                        let id = id.clone();
+                                        Button::new(format!("compare-right-{id}"))
+                                            .label(title.clone())
+                                            .when(selected, |b| b.primary())
+                                            .when(!selected, |b| b.ghost())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.compare.right_plot_id = Some(id.clone());
+                                                this.rebuild_compare(cx);
+                                            }))
+                                    })),
+                            ),
                     ),
             )
         })
@@ -3229,50 +3180,57 @@ fn visualize_pane(
                     ))
                 })
         )
-        .child(
-            div()
-                .px_4()
-                .pb_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .rounded_xl()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(ConsoleColors::to_rgb(if cx.theme().is_dark() {
-                            colors.hero_a
-                        } else {
-                            colors.panel
-                        }))
-                        .child(
-                            div()
-                                .px_3()
-                                .py_1()
-                                .border_b_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    Label::new(axis_caption)
-                                        .text_xs()
-                                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .h(px(28.))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .px_3()
-                                .child(
-                                    Label::new(probe)
-                                        .text_xs()
-                                        .font_family(SharedString::from("monospace"))
-                                        .text_color(ConsoleColors::to_rgb(colors.muted)),
-                                ),
-                        )
-                )
-        )
+        .when(!axis_caption.is_empty() || !probe.is_empty(), |el| {
+            el.child(
+                div()
+                    .px_4()
+                    .pb_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .rounded_lg()
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(ConsoleColors::to_rgb(if cx.theme().is_dark() {
+                                colors.hero_a
+                            } else {
+                                colors.panel
+                            }))
+                            .when(!axis_caption.is_empty(), |box_| {
+                                box_.child(
+                                    div()
+                                        .px_3()
+                                        .py_1()
+                                        .when(!probe.is_empty(), |r| {
+                                            r.border_b_1().border_color(cx.theme().border)
+                                        })
+                                        .child(
+                                            Label::new(axis_caption)
+                                                .text_xs()
+                                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                        ),
+                                )
+                            })
+                            .when(!probe.is_empty(), |box_| {
+                                box_.child(
+                                    div()
+                                        .h(px(28.))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .px_3()
+                                        .child(
+                                            Label::new(probe)
+                                                .text_xs()
+                                                .font_family(SharedString::from("monospace"))
+                                                .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+        })
         .when(has_error, |el| {
             el.child(
                 div()
@@ -3369,21 +3327,36 @@ fn plot_surface(
                         .size_full()
                         .items_center()
                         .justify_center()
-                        .gap_2()
                         .child(
                             Label::new(t("plot.empty", locale))
-                                .text_lg()
-                                .font_semibold()
-                                .text_color(ConsoleColors::to_rgb(colors.ink)),
-                        )
-                        .child(
-                            Label::new(t("plot.empty.hint", locale))
                                 .text_sm()
                                 .text_color(ConsoleColors::to_rgb(colors.muted)),
                         )
                         .into_any_element(),
                 }),
         )
+}
+
+fn plot_kind_label(plot: &plot_core::PlotDocument, locale: Locale) -> String {
+    if plot.vector_uv.is_some() || plot.style.title.starts_with("speed(") {
+        return t("action.vector", locale);
+    }
+    match plot.kind {
+        PlotKind::Line => t("action.line", locale),
+        PlotKind::Scatter => t("action.scatter", locale),
+        PlotKind::Heatmap => t("action.heatmap", locale),
+        PlotKind::Contour => t("action.contour", locale),
+    }
+}
+
+fn plot_tab_label(plot: &plot_core::PlotDocument, locale: Locale) -> String {
+    let kind = plot_kind_label(plot, locale);
+    let title = if plot.style.title.is_empty() {
+        plot.variable.as_str()
+    } else {
+        plot.style.title.as_str()
+    };
+    format!("{kind} · {title}")
 }
 
 fn plot_inspector_panel(
@@ -3844,9 +3817,8 @@ fn plot_inspector_panel(
                 Label::new(
                     plot.map(|p| {
                         format!(
-                            "{} · {} · t={} · {}",
-                            p.kind.as_str(),
-                            p.style.title,
+                            "{} · t={} · {}",
+                            plot_tab_label(p, locale),
                             p.time_index,
                             p.style.colormap
                         )
