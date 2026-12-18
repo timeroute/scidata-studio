@@ -1790,20 +1790,36 @@ impl Render for StudioApp {
         let axis_caption = self.axis_caption.clone();
         let stats_text = self.stats_text.clone();
         let playing = self.interaction.playing;
+        // Compare picker stays compact so Left|Right can sit side-by-side;
+        // full dataset names live on the plot tabs themselves.
+        let multi_dataset = {
+            let mut ids = self
+                .session
+                .plots()
+                .iter()
+                .map(|p| p.dataset_id.as_str())
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.len() > 1
+        };
         let plot_titles: Vec<(String, String)> = self
             .session
             .plots()
             .iter()
             .map(|p| {
-                let ds_name = Uuid::parse_str(&p.dataset_id)
-                    .ok()
-                    .map(DatasetId)
-                    .and_then(|id| self.session.dataset(id).map(|d| d.name.clone()))
-                    .unwrap_or_else(|| "…".into());
-                (
-                    p.id.clone(),
-                    format!("{} · {}", ds_name, plot_tab_label(p, self.locale)),
-                )
+                let label = plot_tab_label(p, self.locale);
+                let title = if multi_dataset {
+                    let ds_name = Uuid::parse_str(&p.dataset_id)
+                        .ok()
+                        .map(DatasetId)
+                        .and_then(|id| self.session.dataset(id).map(|d| d.name.clone()))
+                        .unwrap_or_else(|| "…".into());
+                    format!("{ds_name} · {label}")
+                } else {
+                    label
+                };
+                (p.id.clone(), title)
             })
             .collect();
         let active_plot = self.session.active_plot().cloned();
@@ -3075,86 +3091,110 @@ fn visualize_pane(
                             ),
                     )
                     .child(
+                        // Left | Right side-by-side; only picker buttons wrap inside each column.
                         div()
                             .flex()
                             .flex_row()
+                            .flex_nowrap()
                             .items_start()
-                            .gap_2()
+                            .gap_3()
+                            .min_w_0()
                             .child(
                                 div()
-                                    .flex_none()
-                                    .w(px(48.))
-                                    .whitespace_nowrap()
-                                    .pt_1()
+                                    .flex()
+                                    .flex_row()
+                                    .items_start()
+                                    .gap_2()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
                                     .child(
-                                        Label::new(t("compare.left", locale))
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                        div()
+                                            .flex_none()
+                                            .whitespace_nowrap()
+                                            .pt_1()
+                                            .child(
+                                                Label::new(t("compare.left", locale))
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(ConsoleColors::to_rgb(
+                                                        colors.muted,
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .children(plot_titles.iter().map(|(id, title)| {
+                                                let selected =
+                                                    compare_left_id.as_ref() == Some(id);
+                                                let id = id.clone();
+                                                Button::new(format!("compare-left-{id}"))
+                                                    .label(title.clone())
+                                                    .when(selected, |b| b.primary())
+                                                    .when(!selected, |b| b.ghost())
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.compare.left_plot_id =
+                                                            Some(id.clone());
+                                                        this.interaction.view = None;
+                                                        this.rebuild_compare(cx);
+                                                    }))
+                                            })),
                                     ),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .flex_row()
-                                    .flex_wrap()
-                                    .gap_1()
+                                    .items_start()
+                                    .gap_2()
                                     .flex_1()
                                     .min_w_0()
-                                    .children(plot_titles.iter().map(|(id, title)| {
-                                        let selected = compare_left_id.as_ref() == Some(id);
-                                        let id = id.clone();
-                                        Button::new(format!("compare-left-{id}"))
-                                            .label(title.clone())
-                                            .when(selected, |b| b.primary())
-                                            .when(!selected, |b| b.ghost())
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.compare.left_plot_id = Some(id.clone());
-                                                this.interaction.view = None;
-                                                this.rebuild_compare(cx);
-                                            }))
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_start()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(48.))
-                                    .whitespace_nowrap()
-                                    .pt_1()
+                                    .overflow_hidden()
                                     .child(
-                                        Label::new(t("compare.right", locale))
-                                            .text_xs()
-                                            .font_semibold()
-                                            .text_color(ConsoleColors::to_rgb(colors.muted)),
+                                        div()
+                                            .flex_none()
+                                            .whitespace_nowrap()
+                                            .pt_1()
+                                            .child(
+                                                Label::new(t("compare.right", locale))
+                                                    .text_xs()
+                                                    .font_semibold()
+                                                    .text_color(ConsoleColors::to_rgb(
+                                                        colors.muted,
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .children(plot_titles.iter().map(|(id, title)| {
+                                                let selected =
+                                                    compare_right_id.as_ref() == Some(id);
+                                                let id = id.clone();
+                                                Button::new(format!("compare-right-{id}"))
+                                                    .label(title.clone())
+                                                    .when(selected, |b| b.primary())
+                                                    .when(!selected, |b| b.ghost())
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.compare.right_plot_id =
+                                                            Some(id.clone());
+                                                        this.rebuild_compare(cx);
+                                                    }))
+                                            })),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .gap_1()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .children(plot_titles.iter().map(|(id, title)| {
-                                        let selected = compare_right_id.as_ref() == Some(id);
-                                        let id = id.clone();
-                                        Button::new(format!("compare-right-{id}"))
-                                            .label(title.clone())
-                                            .when(selected, |b| b.primary())
-                                            .when(!selected, |b| b.ghost())
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.compare.right_plot_id = Some(id.clone());
-                                                this.rebuild_compare(cx);
-                                            }))
-                                    })),
                             ),
                     ),
             )

@@ -241,4 +241,4 @@ cargo test -p data-core -p data-processing -p plot-core
 
 ## 许可
 
-Apache-2.0
+Apache-2.0 — 见 [LICENSE](LICENSE)。

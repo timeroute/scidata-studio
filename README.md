@@ -241,4 +241,4 @@ See [CHANGELOG.md](CHANGELOG.md) ([简体中文](CHANGELOG.zh-CN.md)).
 
 ## License
 
-Apache-2.0
+Apache-2.0 — see [LICENSE](LICENSE).
