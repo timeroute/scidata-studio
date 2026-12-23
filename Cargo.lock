@@ -203,7 +203,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "data-cache",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "data-cache"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "moka",
@@ -1379,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "data-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "indexmap",
  "serde",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "data-processing"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "approx",
  "data-core",
@@ -1958,7 +1958,7 @@ dependencies = [
 
 [[package]]
 name = "format-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "thiserror 2.0.21",
@@ -1966,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "format-demo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "data-core",
@@ -1977,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "format-grib"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "data-processing",
@@ -1988,7 +1988,7 @@ dependencies = [
 
 [[package]]
 name = "format-hdf5"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "data-processing",
@@ -2000,7 +2000,7 @@ dependencies = [
 
 [[package]]
 name = "format-netcdf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "data-processing",
@@ -5839,7 +5839,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plot-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "render-api",
@@ -5848,7 +5848,7 @@ dependencies = [
 
 [[package]]
 name = "plot-heatmap"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "contour",
  "data-core",
@@ -5860,14 +5860,14 @@ dependencies = [
 
 [[package]]
 name = "plot-interaction"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "plot-line"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "data-core",
  "data-processing",
@@ -6416,14 +6416,14 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "render-cpu"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "render-api",
 ]
@@ -6753,7 +6753,7 @@ dependencies = [
 
 [[package]]
 name = "scidata-studio"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "app-core",
@@ -7898,7 +7898,7 @@ dependencies = [
 
 [[package]]
 name = "ui-shell"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

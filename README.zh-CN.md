@@ -39,6 +39,7 @@
 ## 当前能力
 
 - 桌面工作台：侧栏连接管理、数据 / 绘图标签、绘图设置面板（类型、色标、切片、统计）
+- 欢迎页提供打开，以及随后的查看与绘图；设置会立即应用语言和主题
 - 双栏 **对比图**（可联动时次）；**拼接时次** 可将多文件合成虚拟时间序列
 - 中英双语、日间/夜间主题（默认跟随系统）
 - 工作流程：通过工具栏或拖入文件打开数据 → 自动打开数据标签 → 在变量卡片上点击「绘图」打开绘图标签
@@ -115,7 +116,7 @@ Gitee 导入代码不会同步 GitHub Release 附件；本仓库用
 ```bash
 # 先从 GitHub Release 下好安装包到 packages/
 export GITEE_ACCESS_TOKEN=...
-export TAG=v0.1.0
+export TAG=v0.1.1
 export ASSET_DIR=packages
 ./scripts/sync-release-to-gitee.sh
 ```

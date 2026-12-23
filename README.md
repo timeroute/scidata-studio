@@ -39,6 +39,7 @@ English UI shots below. For the Chinese interface, see [README.zh-CN.md](README.
 ## Features
 
 - Desktop workbench: sidebar connections, Data / Plot tabs, plot settings panel (type, colormap, slice, statistics)
+- Welcome screen with Open, then Inspect and Plot; Settings applies language and theme immediately
 - Dual-pane **Compare** with linked time stepping; **Concat time** builds a virtual multi-file time series
 - Bilingual UI (English / 简体中文) and light / dark themes (follow system by default)
 - Workflow: open files from the toolbar or drag them in → the Data tab opens automatically → click Plot on a variable card to open a Plot tab
@@ -116,7 +117,7 @@ One-shot sync for an existing tag:
 
 ```bash
 export GITEE_ACCESS_TOKEN=...
-export TAG=v0.1.0
+export TAG=v0.1.1
 export ASSET_DIR=packages
 ./scripts/sync-release-to-gitee.sh
 ```
