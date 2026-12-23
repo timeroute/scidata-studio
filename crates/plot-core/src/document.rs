@@ -59,6 +59,12 @@ pub struct PlotDocument {
     pub time_index: usize,
     /// Remembered free axis for 1D plots so time stepping does not clear it.
     pub x_dim: Option<String>,
+    /// Series drawn on X for line/scatter plots. Defaults to [`Self::x_dim`].
+    #[serde(default)]
+    pub x_source: Option<String>,
+    /// Series drawn on Y for line/scatter plots. Defaults to [`Self::variable`].
+    #[serde(default)]
+    pub y_source: Option<String>,
     pub vmin: Option<f64>,
     pub vmax: Option<f64>,
     /// Optional U/V variable names for a quiver / vector overlay on heatmaps.
@@ -88,6 +94,8 @@ impl PlotDocument {
             },
             time_index: 0,
             x_dim: None,
+            x_source: None,
+            y_source: None,
             vmin: None,
             vmax: None,
             vector_uv: None,
@@ -116,10 +124,12 @@ impl PlotDocument {
             x_axis: AxisSpec::auto(x_label),
             y_axis: AxisSpec::auto(variable.clone()),
             style: PlotStyle {
-                title: variable,
+                title: variable.clone(),
                 ..PlotStyle::default()
             },
             time_index: 0,
+            x_source: x_dim.clone(),
+            y_source: Some(variable),
             x_dim,
             vmin: None,
             vmax: None,

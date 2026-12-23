@@ -189,9 +189,9 @@ On GPU-less Linux, `scripts/env.sh` points at the lavapipe ICD automatically. Fi
 
 At launch the shell already shows toolbar, sidebar, and a workbench welcome. Typical flow:
 
-1. Use the toolbar **Open files**, or drag a `.nc` / `.h5` / `.grib2` onto the window — opened paths stay in the sidebar connection list
+1. Use the toolbar **Open files**, or drag a file onto the window — the suffix is not required; a parse error is shown if the file cannot be read. Opened paths stay in the sidebar connection list
 2. Opening files (toolbar or drag-and-drop) automatically opens a **Data** tab; a saved connection can also be double-clicked / right-clicked **Open**. Right-click **Close file** unloads data but keeps the entry; **Remove** deletes the saved connection
-3. Click **Plot** on a variable card in the Data tab to open a **Plot** tab; plot type, colormap, slice, and statistics are in the panel on the right side of that tab
+3. Click **Plot** on a variable card in the Data tab to open a **Plot** tab; plot type, X/Y axes, colormap, slice, and statistics are in the panel on the right side of that tab
 4. Step time with the previous/next controls when a plot exists
 5. Use **Settings…** for language and theme
 6. Use **Export ▾** to save CSV or a plot PNG

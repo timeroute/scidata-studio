@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Welcome screen keeps the brand-first layout and restores the quiet Open / Inspect / Plot steps
 - Plot raster chrome follows the active light/dark theme
 - Settings language and theme radios apply immediately; Compare time, sidebar metadata, and colorbar tick labels stay in sync with the current view
+- Open accepts any file suffix and reports a parse error when the file cannot be read
+- Line and scatter plots choose the X and Y series from dropdowns, including a height axis for profile data
+- NetCDF slices keep the last sample on each selected axis
 
 ## [0.1.0] - 2026-12-18
 

@@ -1,0 +1,45 @@
+//! Tiny 5×7 bitmap labels for line-plot ticks.
+
+use render_api::{Framebuffer, Rgba};
+
+fn glyph(ch: char) -> Option<[u8; 5]> {
+    Some(match ch {
+        '0' => [0x3E, 0x51, 0x49, 0x45, 0x3E],
+        '1' => [0x00, 0x42, 0x7F, 0x40, 0x00],
+        '2' => [0x62, 0x51, 0x49, 0x49, 0x46],
+        '3' => [0x22, 0x41, 0x49, 0x49, 0x36],
+        '4' => [0x18, 0x14, 0x12, 0x7F, 0x10],
+        '5' => [0x27, 0x45, 0x45, 0x45, 0x39],
+        '6' => [0x3E, 0x49, 0x49, 0x49, 0x32],
+        '7' => [0x01, 0x71, 0x09, 0x05, 0x03],
+        '8' => [0x36, 0x49, 0x49, 0x49, 0x36],
+        '9' => [0x26, 0x49, 0x49, 0x49, 0x3E],
+        '.' => [0x00, 0x60, 0x60, 0x00, 0x00],
+        '-' => [0x08, 0x08, 0x08, 0x08, 0x08],
+        '+' => [0x08, 0x08, 0x3E, 0x08, 0x08],
+        'e' | 'E' => [0x7F, 0x49, 0x49, 0x49, 0x41],
+        ' ' => [0x00, 0x00, 0x00, 0x00, 0x00],
+        _ => return None,
+    })
+}
+
+pub fn text_width(text: &str) -> i32 {
+    let n = text.chars().count() as i32;
+    if n == 0 { 0 } else { n * 6 - 1 }
+}
+
+pub fn draw_text_5x7(fb: &mut Framebuffer, x: i32, y: i32, text: &str, color: Rgba) {
+    let mut cx = x;
+    for ch in text.chars() {
+        if let Some(cols) = glyph(ch) {
+            for (dx, col) in cols.iter().enumerate() {
+                for row in 0..7 {
+                    if (col >> row) & 1 != 0 {
+                        fb.set(cx + dx as i32, y + row, color);
+                    }
+                }
+            }
+        }
+        cx += 6;
+    }
+}

@@ -115,6 +115,12 @@ impl FormatReader for GribReader {
             });
         }
 
+        if messages.is_empty() {
+            return Err(FormatError::Message(
+                "GRIB open failed: no messages".into(),
+            ));
+        }
+
         root.attributes.insert(
             "message_count".into(),
             AttributeValue::Int(messages.len() as i64),

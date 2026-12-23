@@ -11,8 +11,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SCI_EXTENSIONS: &[&str] = &["nc", "nc4", "h5", "hdf5", "grib", "grb", "grib2", "grb2"];
-
 /// Open the system file manager and try to select `path` (or its parent folder).
 pub fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
     let path = if path.exists() {
@@ -105,7 +103,6 @@ pub fn pick_open_files(title: &str) -> PickOutcomeMulti {
     }
     match rfd::FileDialog::new()
         .set_title(title)
-        .add_filter("Scientific data", SCI_EXTENSIONS)
         .pick_files()
     {
         Some(paths) if !paths.is_empty() => PickOutcomeMulti::Paths(paths),
@@ -122,7 +119,28 @@ pub enum PickOutcomeMulti {
 
 #[cfg(target_os = "linux")]
 fn linux_picker_likely_available() -> bool {
-    session_bus_usable() || which("zenity").is_some()
+    which("zenity").is_some() || portal_desktop_available()
+}
+
+/// rfd talks to the desktop portal. A session bus alone is not enough.
+#[cfg(target_os = "linux")]
+fn portal_desktop_available() -> bool {
+    if !session_bus_usable() {
+        return false;
+    }
+    Command::new("dbus-send")
+        .args([
+            "--session",
+            "--print-reply",
+            "--dest=org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus.NameHasOwner",
+            "string:org.freedesktop.portal.Desktop",
+        ])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .is_some_and(|out| String::from_utf8_lossy(&out.stdout).contains("boolean true"))
 }
 
 #[cfg(target_os = "linux")]

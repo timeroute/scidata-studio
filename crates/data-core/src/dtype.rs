@@ -37,6 +37,10 @@ impl DType {
         )
     }
 
+    pub fn is_numeric(self) -> bool {
+        self.is_floating() || self.is_integer()
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::I8 => "i8",
