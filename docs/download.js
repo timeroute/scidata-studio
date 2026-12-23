@@ -3,7 +3,7 @@
  * "Other platforms" jumps to #download with the full matrix.
  */
 (function () {
-  var VERSION = "0.1.0";
+  var VERSION = "0.1.1";
   var TAG = "v" + VERSION;
   var GH =
     "https://github.com/timeroute/scidata-studio/releases/download/" + TAG + "/";

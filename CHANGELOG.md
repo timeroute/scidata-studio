@@ -9,14 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
+Workbench refresh after the first public release.
+
 ### Changed
 
 - Workbench chrome uses GPUI Kit theme tokens and standard components: TabBar, StatusBar, Dialog settings, DescriptionList metadata, Tag format labels, and selected Button states
 - Welcome screen keeps the brand-first layout and restores the quiet Open / Inspect / Plot steps
 - Plot raster chrome follows the active light/dark theme
-- Settings language and theme radios apply immediately; Compare time, sidebar metadata, and colorbar tick labels stay in sync with the current view
+- Plot and Compare panes size the rendered field to the available view
 - Open accepts any file suffix and reports a parse error when the file cannot be read
 - Line and scatter plots choose the X and Y series from dropdowns, including a height axis for profile data
+- Website download button follows the visitor's OS and CPU; the site language follows the browser locale
+- Website SEO: sitemap, schema, and Search Console verification
+
+### Fixed
+
+- Settings language and theme choices apply immediately
+- Compare time stepping, the plot footer, and the status bar stay on the same time index, including when Left and Right use the same plot
+- Colorbar tick labels stay distinct when the value range is narrow
+- Sidebar file metadata stays readable in the narrow connection list
 - NetCDF slices keep the last sample on each selected axis
 
 ## [0.1.0] - 2026-12-18

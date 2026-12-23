@@ -8,7 +8,7 @@ on:
       tag:
         description: "Release tag to attach packages to (e.g. v0.1.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.1.1"
 
 concurrency:
   # Include run attempt/sha so a stuck prior tag build cannot queue-block a retry.
