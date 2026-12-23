@@ -15,37 +15,33 @@ fn main() {
         )
         .init();
 
-    application()
-        .with_assets(assets::Assets)
-        .run(|cx| {
-            init(cx);
-            // Default: follow system light/dark appearance.
-            Theme::sync_system_appearance(None, cx);
+    application().with_assets(assets::Assets).run(|cx| {
+        init(cx);
+        // Default: follow system light/dark appearance.
+        Theme::sync_system_appearance(None, cx);
 
-            // TitleBar owns dragging / double-click zoom. On Linux Wayland the
-            // compositor often cannot offer a server titlebar, so without this
-            // the window has no place to drag.
-            let mut options = TitleBar::window_options();
-            options.window_bounds = Some(WindowBounds::centered(
-                None,
-                size(px(1440.), px(900.)),
-                cx,
-            ));
-            options.titlebar = Some(TitlebarOptions {
-                title: Some(APP_NAME.into()),
-                ..TitleBar::title_bar_options()
-            });
-            #[cfg(target_os = "linux")]
-            {
-                options.window_decorations = Some(WindowDecorations::Client);
-            }
-
-            open_window(options, cx, |window, cx| {
-                // Prefer window appearance when available (more reliable on Linux).
-                Theme::sync_system_appearance(Some(window), cx);
-                let _ = ThemeMode::from(window.appearance());
-                cx.new(|cx| StudioApp::new(window, cx))
-            })
-            .detach_and_log_err(cx);
+        // TitleBar owns dragging / double-click zoom. On Linux Wayland the
+        // compositor often cannot offer a server titlebar, so without this
+        // the window has no place to drag.
+        let mut options = TitleBar::window_options();
+        options.window_bounds = Some(WindowBounds::centered(None, size(px(1440.), px(900.)), cx));
+        // Physical window floor so the sidebar, plot, and inspector stay usable.
+        options.window_min_size = Some(size(px(960.), px(640.)));
+        options.titlebar = Some(TitlebarOptions {
+            title: Some(APP_NAME.into()),
+            ..TitleBar::title_bar_options()
         });
+        #[cfg(target_os = "linux")]
+        {
+            options.window_decorations = Some(WindowDecorations::Client);
+        }
+
+        open_window(options, cx, |window, cx| {
+            // Prefer window appearance when available (more reliable on Linux).
+            Theme::sync_system_appearance(Some(window), cx);
+            let _ = ThemeMode::from(window.appearance());
+            cx.new(|cx| StudioApp::new(window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
 }
