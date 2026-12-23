@@ -66,9 +66,7 @@ pub fn reveal_in_file_manager(path: &Path) -> Result<(), String> {
         let folder = if path.is_dir() {
             path
         } else {
-            path.parent()
-                .map(Path::to_path_buf)
-                .unwrap_or(path)
+            path.parent().map(Path::to_path_buf).unwrap_or(path)
         };
         Command::new("xdg-open")
             .arg(&folder)
@@ -148,9 +146,7 @@ fn unix_path_from_dbus_addr(addr: &str) -> Option<&str> {
 
 #[cfg(target_os = "linux")]
 fn path_to_file_uri(path: &Path) -> String {
-    let abs = path
-        .canonicalize()
-        .unwrap_or_else(|_| path.to_path_buf());
+    let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let raw = abs.to_string_lossy();
     let encoded: String = raw
         .bytes()

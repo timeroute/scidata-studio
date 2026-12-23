@@ -71,10 +71,7 @@ mod tests {
 
     #[test]
     fn save_and_load_under_home() {
-        let tmp = std::env::temp_dir().join(format!(
-            "scidata-prefs-test-{}",
-            std::process::id()
-        ));
+        let tmp = std::env::temp_dir().join(format!("scidata-prefs-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         // SAFETY: test-only env mutation for isolating preference files.

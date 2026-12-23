@@ -19,8 +19,10 @@ pub fn sync_axes_from_array(doc: &mut PlotDocument, array: &DataArray) {
                 if let Some(u) = &c.units {
                     axis = axis.with_units(u.clone());
                 }
-                if let (Some(lo), Some(hi)) = (c.values.iter().copied().reduce(f64::min), c.values.iter().copied().reduce(f64::max))
-                {
+                if let (Some(lo), Some(hi)) = (
+                    c.values.iter().copied().reduce(f64::min),
+                    c.values.iter().copied().reduce(f64::max),
+                ) {
                     if doc.x_axis.auto {
                         axis.min = Some(lo);
                         axis.max = Some(hi);
@@ -105,11 +107,7 @@ pub fn sync_axes_from_array(doc: &mut PlotDocument, array: &DataArray) {
 }
 
 /// Format packing attrs for legend / status lines.
-pub fn packing_legend(
-    fill: Option<f64>,
-    scale: Option<f64>,
-    offset: Option<f64>,
-) -> String {
+pub fn packing_legend(fill: Option<f64>, scale: Option<f64>, offset: Option<f64>) -> String {
     let mut parts = Vec::new();
     if let Some(v) = fill {
         parts.push(format!("fill={v}"));

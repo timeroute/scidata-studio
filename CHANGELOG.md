@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Workbench chrome uses GPUI Kit theme tokens and standard components: TabBar, StatusBar, Dialog settings, DescriptionList metadata, Tag format labels, and selected Button states
+- Welcome screen keeps the brand-first layout and restores the quiet Open / Inspect / Plot steps
+- Plot raster chrome follows the active light/dark theme
+- Settings language and theme radios apply immediately; Compare time, sidebar metadata, and colorbar tick labels stay in sync with the current view
+
 ## [0.1.0] - 2026-12-18
 
 First public GitHub release of the current workbench.

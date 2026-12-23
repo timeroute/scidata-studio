@@ -143,14 +143,8 @@ fn main() -> anyhow::Result<()> {
     // Human summary block for docs.
     println!();
     println!("## summary");
-    println!(
-        "- Open sample NetCDF: **{}**",
-        fmt_ms(open_ms)
-    );
-    println!(
-        "- Heatmap render 960×640: **{}**",
-        fmt_ms(heatmap_ms)
-    );
+    println!("- Open sample NetCDF: **{}**", fmt_ms(open_ms));
+    println!("- Heatmap render 960×640: **{}**", fmt_ms(heatmap_ms));
     if let Some(ms) = line_ms {
         println!("- Line render 960×640: **{}**", fmt_ms(ms));
     }
