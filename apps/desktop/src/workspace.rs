@@ -128,6 +128,7 @@ struct InspectorModel<'a> {
     plot: Option<&'a plot_core::PlotDocument>,
     capability: PlotCapability,
     dims: &'a [(String, DimSel)],
+    axis_candidates: &'a [String],
     stats_text: SharedString,
 }
 
@@ -172,6 +173,9 @@ pub struct StudioApp {
     stats_text: SharedString,
     probe_text: SharedString,
     error: SharedString,
+    /// Last plot-render error. A successful redraw clears it only while it is
+    /// still the message on screen, so a later file-open error stays visible.
+    plot_error: SharedString,
     language_pref: LanguagePreference,
     theme_pref: ThemePreference,
     locale: Locale,
@@ -219,6 +223,7 @@ impl StudioApp {
             stats_text: "".into(),
             probe_text: t("plot.probe_hint", locale).into(),
             error: "".into(),
+            plot_error: "".into(),
             language_pref,
             theme_pref,
             locale,
@@ -312,6 +317,19 @@ impl StudioApp {
         }
     }
 
+    fn set_plot_error(&mut self, message: impl Into<SharedString>) {
+        let message = message.into();
+        self.plot_error = message.clone();
+        self.error = message;
+    }
+
+    fn clear_plot_error(&mut self) {
+        if !self.plot_error.is_empty() && self.error == self.plot_error {
+            self.error = "".into();
+        }
+        self.plot_error = "".into();
+    }
+
     fn rebuild_plot(&mut self, cx: &mut Context<Self>) {
         let Some(mut plot) = self.session.active_plot().cloned() else {
             self.plot_image = None;
@@ -399,11 +417,11 @@ impl StudioApp {
                     .unwrap_or_else(|| RgbaImage::new(fb.width, fb.height));
                 let frame = image::Frame::new(imgbuf);
                 self.plot_image = Some(Arc::new(RenderImage::new(smallvec![frame])));
-                self.error = "".into();
+                self.clear_plot_error();
                 self.apply_plot_readout(&plot, &array, collapsed_heatmap);
             }
             Err(err) => {
-                self.error = format!("{err}").into();
+                self.set_plot_error(format!("{err}"));
                 self.plot_image = None;
                 self.last_array = None;
             }
@@ -1502,7 +1520,20 @@ impl StudioApp {
             .and_then(|d| d.variable(&plot.variable))
             .map(|v| packing_legend(v.fill_value, v.scale_factor, v.add_offset))
             .unwrap_or_default();
-        if let Some(stats) = ArrayStats::from_array(array) {
+        let stats_array = if matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
+            Uuid::parse_str(&plot.dataset_id)
+                .ok()
+                .map(DatasetId)
+                .and_then(|id| {
+                    self.session
+                        .read_slice(id, &plot.variable, &plot.selection)
+                        .ok()
+                })
+        } else {
+            None
+        };
+        let stats_src = stats_array.as_ref().unwrap_or(array);
+        if let Some(stats) = ArrayStats::from_array(stats_src) {
             self.stats_text = format!(
                 "n={} finite={} nan={} min={:.4} max={:.4} mean={:.4}",
                 stats.count, stats.finite, stats.nan_or_masked, stats.min, stats.max, stats.mean
@@ -1581,10 +1612,10 @@ impl StudioApp {
                         let collapsed = matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
                             && array.rank() < 2;
                         self.apply_plot_readout(&plot, &array, collapsed);
-                        self.error = "".into();
+                        self.clear_plot_error();
                     }
                     Err(err) => {
-                        self.error = format!("{err:#}").into();
+                        self.set_plot_error(format!("{err:#}"));
                     }
                 }
             }
@@ -1603,7 +1634,7 @@ impl StudioApp {
                     }
                     Err(err) => {
                         if self.error.is_empty() {
-                            self.error = format!("{err:#}").into();
+                            self.set_plot_error(format!("{err:#}"));
                         }
                     }
                 }
@@ -1647,12 +1678,13 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
-    fn set_line_axis_dim(&mut self, dim: &str, cx: &mut Context<Self>) {
-        if let Err(err) = self.session.set_line_axis_dim(dim) {
+    fn set_line_axis_source(&mut self, axis: app_core::LineAxis, name: &str, cx: &mut Context<Self>) {
+        if let Err(err) = self.session.set_line_axis_source(axis, name) {
             self.error = format!("{err:#}").into();
             cx.notify();
             return;
         }
+        self.interaction.view = None;
         self.rebuild_plot(cx);
     }
 
@@ -1672,15 +1704,7 @@ impl StudioApp {
             cx.notify();
             return;
         };
-        let Ok(ds_id) = Uuid::parse_str(&plot.dataset_id).map(DatasetId) else {
-            self.error = t("error.invalid_dataset", locale).into();
-            cx.notify();
-            return;
-        };
-        let Ok(array) = self
-            .session
-            .read_slice(ds_id, &plot.variable, &plot.selection)
-        else {
+        let Ok(array) = self.session.load_plot_array(&plot) else {
             return;
         };
         let Some(path) =
@@ -2020,6 +2044,10 @@ impl Render for StudioApp {
             .as_ref()
             .map(|p| p.selection.dims.clone())
             .unwrap_or_default();
+        let axis_candidates = active_plot
+            .as_ref()
+            .map(|plot| self.session.line_axis_candidates(plot))
+            .unwrap_or_default();
         let dataset_summary = selected_ds.and_then(|id| {
             self.session.dataset(id).map(|d| {
                 (
@@ -2117,6 +2145,7 @@ impl Render for StudioApp {
                         plot: active_plot.as_ref(),
                         capability: plot_capability,
                         dims: &dims,
+                        axis_candidates: &axis_candidates,
                         stats_text: stats_text.clone(),
                     },
                     tabs: &tabs,
@@ -3366,6 +3395,8 @@ fn plot_surface(
 ) -> impl IntoElement {
     let frame_id = frame_id.to_string();
     let app = cx.weak_entity();
+    let drop_accent = cx.theme().primary;
+    let drop_soft = cx.theme().sidebar_accent;
     v_flex()
         .flex_1()
         .min_w_0()
@@ -3375,6 +3406,13 @@ fn plot_surface(
         .border_color(cx.theme().border)
         .bg(cx.theme().background)
         .overflow_hidden()
+        .can_drop(|data: &dyn Any, _, _| data.is::<ExternalPaths>())
+        .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+            this.open_dropped_paths(paths, cx);
+        }))
+        .drag_over::<ExternalPaths>(move |style, _, _, _| {
+            style.border_2().border_color(drop_accent).bg(drop_soft)
+        })
         .child(
             div()
                 .flex_1()
@@ -3488,6 +3526,44 @@ fn plot_surface(
         )
 }
 
+fn axis_choice_menu(
+    id: &'static str,
+    candidates: &[String],
+    selected: &str,
+    axis: app_core::LineAxis,
+    cx: &mut Context<StudioApp>,
+) -> impl IntoElement {
+    let label = if selected.is_empty() {
+        "—".to_string()
+    } else {
+        selected.to_string()
+    };
+    let candidates = candidates.to_vec();
+    let app = cx.entity();
+    div().p_3().child(
+        Button::new(id)
+            .small()
+            .w_full()
+            .label(label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let mut menu = menu;
+                for name in &candidates {
+                    let name = name.clone();
+                    let app = app.clone();
+                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
+                        move |_, _, cx| {
+                            app.update(cx, |this, cx| {
+                                this.set_line_axis_source(axis, &name, cx);
+                            });
+                        },
+                    ));
+                }
+                menu
+            }),
+    )
+}
+
 fn plot_kind_label(plot: &plot_core::PlotDocument, locale: Locale) -> String {
     if plot.vector_uv.is_some() || plot.style.title.starts_with("speed(") {
         return t("action.vector", locale);
@@ -3520,6 +3596,7 @@ fn plot_inspector_panel(
         plot,
         capability: plot_capability,
         dims,
+        axis_candidates,
         stats_text,
     } = model;
     let dim_lens: Vec<(String, usize)> = variable
@@ -3555,16 +3632,12 @@ fn plot_inspector_panel(
         .find(|(id, _)| *id == current_cmap)
         .map(|(_, label)| (*label).to_string())
         .unwrap_or_else(|| current_cmap.clone());
-    let free_axis = plot.and_then(|p| p.x_dim.clone()).or_else(|| {
-        dims.iter()
-            .find(|(_, s)| !s.reduces())
-            .map(|(n, _)| n.clone())
-    });
-    let y_label = format!(
-        "{} · {}",
-        t("plot.y_axis", locale),
-        plot.map(|p| p.variable.as_str()).unwrap_or("—")
-    );
+    let x_source = plot
+        .and_then(|p| p.x_source.clone().or_else(|| p.x_dim.clone()))
+        .unwrap_or_default();
+    let y_source = plot
+        .and_then(|p| p.y_source.clone().or_else(|| Some(p.variable.clone())))
+        .unwrap_or_default();
     let meta_rows = variable
         .map(|v| {
             vec![
@@ -3733,30 +3806,21 @@ fn plot_inspector_panel(
         })
         .when(is_lineish, |el| {
             el.child(rail_label(t("plot.x_axis", locale), cx))
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .p_3()
-                        .children(dim_lens.iter().map(|(name, _)| {
-                            let name = name.clone();
-                            let selected = free_axis.as_deref() == Some(name.as_str());
-                            Button::new(format!("xaxis-{name}"))
-                                .small()
-                                .label(name.clone())
-                                .ghost()
-                                .selected(selected)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.set_line_axis_dim(&name, cx);
-                                }))
-                        })),
-                )
-                .child(
-                    div().px_3().pb_2().child(
-                        Label::new(y_label)
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
-                )
+                .child(axis_choice_menu(
+                    "xaxis",
+                    axis_candidates,
+                    &x_source,
+                    app_core::LineAxis::X,
+                    cx,
+                ))
+                .child(rail_label(t("plot.y_axis", locale), cx))
+                .child(axis_choice_menu(
+                    "yaxis",
+                    axis_candidates,
+                    &y_source,
+                    app_core::LineAxis::Y,
+                    cx,
+                ))
         })
         .child(rail_label(t("panel.slice", locale), cx))
         .child(v_flex().gap_1().p_3().children(if dims.is_empty() {

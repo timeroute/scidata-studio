@@ -10,8 +10,9 @@ pub fn sync_axes_from_array(doc: &mut PlotDocument, array: &DataArray) {
     match doc.kind {
         PlotKind::Line | PlotKind::Scatter => {
             let x_coord = doc
-                .x_dim
+                .x_source
                 .as_ref()
+                .or(doc.x_dim.as_ref())
                 .and_then(|name| array.coordinates.iter().find(|c| &c.name == name))
                 .or_else(|| array.coordinates.first());
             if let Some(c) = x_coord {

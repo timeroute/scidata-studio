@@ -25,6 +25,13 @@ use serde::{Deserialize, Serialize};
 use tracing::info;
 use uuid::Uuid;
 
+mod profile;
+
+pub use profile::LineAxis;
+
+#[cfg(test)]
+mod open_and_profile;
+
 #[derive(Clone)]
 struct OpenDataset {
     dataset: Dataset,
@@ -656,12 +663,16 @@ impl AppSession {
                 .iter()
                 .find(|(_, sel)| !sel.reduces())
                 .map(|(name, _)| name.clone());
-            if let Some(ref x) = doc.x_dim {
+            profile::apply_default_line_sources(&mut doc);
+            if let Some(ref x) = doc.x_source.clone().or(doc.x_dim.clone()) {
                 doc.x_axis = plot_core::AxisSpec::auto(x.clone());
+            }
+            if let Some(ref y) = doc.y_source {
+                doc.y_axis = plot_core::AxisSpec::auto(y.clone());
             }
         }
         // Seed axis units from a first slice when available.
-        if let Ok(array) = self.read_slice(dataset_id, variable, &doc.selection) {
+        if let Ok(array) = self.load_plot_array(&doc) {
             sync_axes_from_array(&mut doc, &array);
             if let Some(u) = array.units.clone() {
                 if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
@@ -832,7 +843,16 @@ impl AppSession {
             if !is_vector_speed {
                 next.style = old.style.clone();
             }
-            if let Ok(array) = self.read_slice(DatasetId(dataset_id), &old.variable, &next.selection) {
+            if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
+                next.x_dim = next
+                    .selection
+                    .dims
+                    .iter()
+                    .find(|(_, sel)| !sel.reduces())
+                    .map(|(name, _)| name.clone());
+                profile::apply_default_line_sources(&mut next);
+            }
+            if let Ok(array) = self.load_plot_array(&next) {
                 sync_axes_from_array(&mut next, &array);
                 if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
                     if let Some(u) = array.units.clone() {
@@ -895,13 +915,70 @@ impl AppSession {
         let plot = &mut self.plots[plot_idx];
         plot.selection = selection;
         plot.x_dim = Some(axis_dim.to_string());
-        plot.x_axis = plot_core::AxisSpec::auto(axis_dim);
-        plot.y_axis = plot_core::AxisSpec::auto(variable);
+        profile::apply_default_line_sources(plot);
+        plot.x_axis = plot_core::AxisSpec::auto(
+            plot.x_source.clone().unwrap_or_else(|| axis_dim.to_string()),
+        );
+        plot.y_axis = plot_core::AxisSpec::auto(
+            plot.y_source.clone().unwrap_or(variable),
+        );
         if !matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
             plot.kind = PlotKind::Line;
         }
         self.cache.invalidate_dataset(&dataset_id);
         Ok(())
+    }
+
+    /// Choose which series is drawn on X or Y for the active line/scatter plot.
+    pub fn set_line_axis_source(&mut self, axis: LineAxis, name: &str) -> Result<()> {
+        let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
+        let dataset_id = self.plots[plot_idx].dataset_id.clone();
+        let ds_id = DatasetId(
+            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
+        );
+        let ds = self
+            .dataset(ds_id)
+            .ok_or_else(|| anyhow!("dataset missing"))?
+            .clone();
+        let plot = self.plots[plot_idx].clone();
+        let candidates = profile::line_axis_candidates(&ds, &plot);
+        if !candidates.iter().any(|c| c == name) {
+            return Err(anyhow!("{name} cannot be used as a plot axis"));
+        }
+
+        let is_variable_dim = ds
+            .variable(&plot.variable)
+            .is_some_and(|meta| meta.dimensions.iter().any(|d| d == name));
+        if axis == LineAxis::X && is_variable_dim && plot.x_dim.as_deref() != Some(name) {
+            self.set_line_axis_dim(name)?;
+        }
+
+        let plot = &mut self.plots[plot_idx];
+        match axis {
+            LineAxis::X => {
+                plot.x_source = Some(name.to_string());
+                plot.x_axis = plot_core::AxisSpec::auto(name);
+            }
+            LineAxis::Y => {
+                plot.y_source = Some(name.to_string());
+                plot.y_axis = plot_core::AxisSpec::auto(name);
+            }
+        }
+        if !matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
+            plot.kind = PlotKind::Line;
+        }
+        self.cache.invalidate_dataset(&dataset_id);
+        Ok(())
+    }
+
+    /// Axis names a line plot can assign to X or Y.
+    pub fn line_axis_candidates(&self, plot: &PlotDocument) -> Vec<String> {
+        let Ok(ds_id) = Uuid::parse_str(&plot.dataset_id).map(DatasetId) else {
+            return Vec::new();
+        };
+        self.dataset(ds_id)
+            .map(|ds| profile::line_axis_candidates(ds, plot))
+            .unwrap_or_default()
     }
 
     pub fn set_dim_index(&mut self, dim: &str, index: usize) -> Result<()> {
@@ -1016,13 +1093,85 @@ impl AppSession {
         if let Some((u, v)) = parse_speed_title(&plot.style.title) {
             return self.compute_vector_speed(ds_id, &u, &v, &plot.selection);
         }
-        if let Some(cached) = self
-            .cache
-            .get(&plot.dataset_id, &plot.style.title, &plot.selection)
+        let raw = if let Some(cached) =
+            self.cache
+                .get(&plot.dataset_id, &plot.style.title, &plot.selection)
         {
-            return Ok((*cached).clone());
+            (*cached).clone()
+        } else {
+            self.read_slice(ds_id, &plot.variable, &plot.selection)?
+        };
+        if matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
+            self.assemble_line_array(plot, raw)
+        } else {
+            Ok(raw)
         }
-        self.read_slice(ds_id, &plot.variable, &plot.selection)
+    }
+
+    fn assemble_line_array(
+        &self,
+        plot: &PlotDocument,
+        raw: DataArray,
+    ) -> FormatResult<DataArray> {
+        let x_source = plot
+            .x_source
+            .clone()
+            .or_else(|| plot.x_dim.clone())
+            .unwrap_or_else(|| "Index".into());
+        let y_source = plot
+            .y_source
+            .clone()
+            .unwrap_or_else(|| plot.variable.clone());
+        let x = self.axis_series(plot, &raw, &x_source)?;
+        let y = self.axis_series(plot, &raw, &y_source)?;
+        profile::pack_line_array(&raw, x, y).map_err(FormatError::Message)
+    }
+
+    fn axis_series(
+        &self,
+        plot: &PlotDocument,
+        raw: &DataArray,
+        source: &str,
+    ) -> FormatResult<profile::AxisSeries> {
+        if source == plot.variable {
+            return Ok(profile::series_from_values(raw));
+        }
+        if source == "Index" {
+            return Ok(profile::index_series(raw.len()));
+        }
+        if let Some(series) = profile::series_from_array_coordinate(raw, source) {
+            return Ok(series);
+        }
+        let ds_id = DatasetId(
+            Uuid::parse_str(&plot.dataset_id)
+                .map_err(|e| FormatError::Message(e.to_string()))?,
+        );
+        let ds = self
+            .dataset(ds_id)
+            .ok_or_else(|| FormatError::Message("dataset not open".into()))?;
+        if let Some(meta) = ds.variable(source).cloned() {
+            let selection =
+                profile::aligned_selection(&plot.dataset_id, &meta, plot, plot.x_dim.as_deref());
+            let array = self.read_slice(ds_id, source, &selection)?;
+            if array.shape.len() > 1 {
+                return Err(FormatError::Message(format!(
+                    "{source} does not reduce to a 1-D axis"
+                )));
+            }
+            return Ok(profile::series_from_values(&array));
+        }
+        // Dimension without its own coordinate variable: fall back to indexes.
+        if plot
+            .selection
+            .dims
+            .iter()
+            .any(|(name, _)| name == source)
+        {
+            return Ok(profile::index_series(raw.len()));
+        }
+        Err(FormatError::Message(format!(
+            "axis source {source} is missing"
+        )))
     }
 
     pub fn compute_vector_speed(

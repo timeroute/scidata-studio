@@ -1,5 +1,7 @@
 //! 1D line plot drawing onto a CPU framebuffer.
 
+mod digits;
+
 use data_core::DataArray;
 use data_processing::downsample_1d;
 use plot_core::{PlotDocument, PlotInsets, PlotKind, build_ticks};
@@ -90,13 +92,14 @@ impl LinePlot {
             plot_y0 as i32,
             plot_x1 as i32,
             plot_y1 as i32,
-            Rgba::rgb(12, 16, 22),
+            bg,
         );
 
+        let ink = contrasting_ink(bg);
+        let grid = muted_ink(bg);
+        let xticks = build_ticks(xmin, xmax, plot_x0, plot_x1, 6);
+        let yticks = build_ticks(ymin, ymax, plot_y1, plot_y0, 6);
         if doc.style.grid {
-            let xticks = build_ticks(xmin, xmax, plot_x0, plot_x1, 6);
-            let yticks = build_ticks(ymin, ymax, plot_y1, plot_y0, 6);
-            let grid = Rgba::rgb(40, 48, 58);
             for t in &xticks {
                 fb.line(
                     t.position as i32,
@@ -116,14 +119,29 @@ impl LinePlot {
                 );
             }
         }
+        for t in &xticks {
+            let label_w = digits::text_width(&t.label);
+            let x = (t.position as i32 - label_w / 2).max(0);
+            digits::draw_text_5x7(fb, x, plot_y1 as i32 + 6, &t.label, ink);
+        }
+        for t in &yticks {
+            let label_w = digits::text_width(&t.label);
+            let x = (plot_x0 as i32 - label_w - 4).max(0);
+            digits::draw_text_5x7(fb, x, t.position as i32 - 3, &t.label, ink);
+        }
 
         let samples = downsample_1d(&series, ((plot_x1 - plot_x0) as usize).max(64));
-        let line = Rgba::new(
+        let preferred = Rgba::new(
             doc.style.line_color[0],
             doc.style.line_color[1],
             doc.style.line_color[2],
             doc.style.line_color[3],
         );
+        let line = if color_distance(preferred, bg) < 80 {
+            ink
+        } else {
+            preferred
+        };
         let xspan = (xmax - xmin).abs().max(f64::EPSILON);
         let yspan = (ymax - ymin).abs().max(f64::EPSILON);
 
@@ -161,7 +179,7 @@ impl LinePlot {
             prev = Some(p);
         }
 
-        let border = Rgba::rgb(90, 100, 115);
+        let border = ink;
         fb.line(
             plot_x0 as i32,
             plot_y0 as i32,
@@ -228,10 +246,35 @@ impl LinePlot {
     }
 }
 
+fn luma(color: Rgba) -> u32 {
+    (color.r as u32 * 3 + color.g as u32 * 6 + color.b as u32) / 10
+}
+
+fn color_distance(a: Rgba, b: Rgba) -> u32 {
+    a.r.abs_diff(b.r) as u32 + a.g.abs_diff(b.g) as u32 + a.b.abs_diff(b.b) as u32
+}
+
+fn contrasting_ink(bg: Rgba) -> Rgba {
+    if luma(bg) >= 140 {
+        Rgba::rgb(28, 36, 48)
+    } else {
+        Rgba::rgb(226, 232, 240)
+    }
+}
+
+fn muted_ink(bg: Rgba) -> Rgba {
+    if luma(bg) >= 140 {
+        Rgba::rgb(176, 184, 194)
+    } else {
+        Rgba::rgb(70, 82, 96)
+    }
+}
+
 fn x_values(doc: &PlotDocument, data: &DataArray, len: usize) -> Vec<f64> {
     let coord = doc
-        .x_dim
+        .x_source
         .as_ref()
+        .or(doc.x_dim.as_ref())
         .and_then(|name| data.coordinates.iter().find(|c| &c.name == name))
         .or_else(|| data.coordinates.first());
     if let Some(c) = coord {
@@ -290,11 +333,63 @@ mod tests {
             style: PlotStyle::default(),
             time_index: 0,
             x_dim: Some("x".into()),
+            x_source: Some("x".into()),
+            y_source: Some("v".into()),
             vmin: None,
             vmax: None,
             vector_uv: None,
         };
         let _ = LinePlot::render(&doc, &data, 320, 240);
+    }
+
+    #[test]
+    fn profile_line_draws_visible_pixels() {
+        let id = DatasetId::new();
+        let n = 64;
+        let xs: Vec<f64> = (0..n).map(|i| -70.0 + i as f64).collect();
+        let ys: Vec<f64> = (0..n).map(|i| 2.0 + i as f64).collect();
+        let data = DataArray {
+            dataset_id: id,
+            variable: "MSL_alt".into(),
+            dtype: DType::F64,
+            shape: vec![n],
+            values: ys,
+            mask: DataMask::all_valid(n),
+            coordinates: vec![CoordinateAxis {
+                name: "Temp".into(),
+                values: xs,
+                units: Some("Celsius_degree".into()),
+            }],
+            units: Some("km".into()),
+            long_name: None,
+        };
+        let mut doc = PlotDocument::new_line(
+            "t",
+            id.to_string(),
+            "Temp",
+            DimensionSelection::new(id.to_string(), "Temp"),
+        );
+        doc.x_source = Some("Temp".into());
+        doc.y_source = Some("MSL_alt".into());
+        doc.style.background = [255, 255, 255, 255];
+        // A dark preferred color must stay visible on a light plot background.
+        doc.style.line_color = [20, 20, 20, 255];
+        let rendered = LinePlot::render(&doc, &data, 480, 320);
+        let line = doc.style.line_color;
+        let lineish = rendered
+            .framebuffer()
+            .pixels
+            .iter()
+            .filter(|px| {
+                px.r.abs_diff(line[0]) < 8
+                    && px.g.abs_diff(line[1]) < 8
+                    && px.b.abs_diff(line[2]) < 8
+            })
+            .count();
+        assert!(
+            lineish > 40,
+            "profile line should be visible, line pixels={lineish}"
+        );
     }
 
     #[test]

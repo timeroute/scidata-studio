@@ -242,7 +242,12 @@ fn dimsel_to_extent(sel: &DimSel, len: usize) -> Result<netcdf::Extent, FormatEr
         }
         DimSel::All { stride } => {
             let stride = (*stride).max(1);
-            (0..len).step_by(stride).into()
+            // `step_by` converts to an exclusive end one short of the last index.
+            netcdf::Extent::SliceCount {
+                start: 0,
+                count: len.div_ceil(stride),
+                stride: stride as isize,
+            }
         }
         DimSel::Range { start, end, stride } => {
             if *start >= len || *end > len || start >= end {
@@ -251,7 +256,11 @@ fn dimsel_to_extent(sel: &DimSel, len: usize) -> Result<netcdf::Extent, FormatEr
                 )));
             }
             let stride = (*stride).max(1);
-            (*start..*end).step_by(stride).into()
+            netcdf::Extent::SliceCount {
+                start: *start,
+                count: (*end - *start).div_ceil(stride),
+                stride: stride as isize,
+            }
         }
     })
 }
