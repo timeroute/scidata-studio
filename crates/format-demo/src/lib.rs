@@ -69,14 +69,10 @@ impl FormatReader for DemoReader {
     }
 
     fn can_open(&self, path: &Path) -> bool {
-        // Exact demo URI / sample name only — do not match wrfout_demo_b.nc etc.
+        // Demo data is synthetic, so only claim the explicit demo:// URI.
+        // Matching real filenames (e.g. a user's own wrfout_demo.nc) would
+        // silently substitute fabricated data for the file's contents.
         path.to_string_lossy().starts_with("demo://")
-            || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                let lower = n.to_ascii_lowercase();
-                lower == "demo"
-                    || lower == "wrfout_demo"
-                    || lower == "wrfout_demo.nc"
-            })
     }
 
     fn open(&self, path: &Path) -> FormatResult<Dataset> {
@@ -417,8 +413,11 @@ mod tests {
     fn can_open_exact_demo_names_only() {
         let r = DemoReader::new();
         assert!(r.can_open(Path::new("demo://wrf")));
-        assert!(r.can_open(Path::new("/tmp/wrfout_demo.nc")));
-        assert!(r.can_open(Path::new("wrfout_demo")));
+        assert!(r.can_open(&DemoReader::demo_path()));
+        // Real files must never be claimed, whatever they are named.
+        assert!(!r.can_open(Path::new("/tmp/wrfout_demo.nc")));
+        assert!(!r.can_open(Path::new("wrfout_demo")));
+        assert!(!r.can_open(Path::new("demo")));
         assert!(!r.can_open(Path::new("/tmp/wrfout_demo_b.nc")));
         assert!(!r.can_open(Path::new("/tmp/other.nc")));
     }

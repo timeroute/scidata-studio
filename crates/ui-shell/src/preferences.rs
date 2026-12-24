@@ -43,14 +43,33 @@ fn preferences_path() -> Option<PathBuf> {
     Some(config_dir()?.join("preferences.json"))
 }
 
-/// Same directory as connection history (`~/.config/scidata-studio`).
-fn config_dir() -> Option<PathBuf> {
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+/// Directory holding per-user state (preferences, connection history).
+///
+/// Single source of truth for every persisted file so they cannot drift
+/// apart: `XDG_CONFIG_HOME` wins, then `HOME`, then `USERPROFILE`
+/// (Windows usually has no `HOME`).
+pub fn config_dir() -> Option<PathBuf> {
+    resolve_config_dir(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+        std::env::var_os("USERPROFILE"),
+    )
+}
+
+fn resolve_config_dir(
+    xdg_config_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    userprofile: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_config_home {
         if !xdg.is_empty() {
             return Some(PathBuf::from(xdg).join("scidata-studio"));
         }
     }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let home = home.filter(|h| !h.is_empty()).or(userprofile)?;
+    if home.is_empty() {
+        return None;
+    }
     Some(PathBuf::from(home).join(".config/scidata-studio"))
 }
 
@@ -67,6 +86,30 @@ mod tests {
         let text = serde_json::to_string(&prefs).unwrap();
         let parsed: UserPreferences = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed, prefs);
+    }
+
+    #[test]
+    fn resolve_config_dir_precedence() {
+        use std::ffi::OsString;
+        let os = |s: &str| Some(OsString::from(s));
+        // XDG wins over HOME.
+        assert_eq!(
+            resolve_config_dir(os("/xdg"), os("/home/u"), os("C:\\Users\\u")),
+            Some(PathBuf::from("/xdg/scidata-studio"))
+        );
+        // Empty XDG is ignored.
+        assert_eq!(
+            resolve_config_dir(os(""), os("/home/u"), None),
+            Some(PathBuf::from("/home/u/.config/scidata-studio"))
+        );
+        // Windows: no HOME, fall back to USERPROFILE.
+        assert_eq!(
+            resolve_config_dir(None, None, os("C:\\Users\\u")),
+            Some(PathBuf::from("C:\\Users\\u/.config/scidata-studio"))
+        );
+        // Nothing set: no config dir.
+        assert_eq!(resolve_config_dir(None, None, None), None);
+        assert_eq!(resolve_config_dir(os(""), os(""), os("")), None);
     }
 
     #[test]

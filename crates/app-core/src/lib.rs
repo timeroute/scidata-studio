@@ -29,7 +29,9 @@ mod profile;
 
 pub use profile::LineAxis;
 
-#[cfg(test)]
+// The profile tests open a real NetCDF fixture, so they only compile with
+// the native format enabled; `--no-default-features` stays testable.
+#[cfg(all(test, feature = "netcdf"))]
 mod open_and_profile;
 
 #[derive(Clone)]
@@ -115,15 +117,15 @@ impl AppSession {
     }
 
     fn connections_store_path() -> Option<PathBuf> {
-        let home = std::env::var_os("HOME")?;
-        let dir = PathBuf::from(home).join(".config/scidata-studio");
+        // Same directory as preferences (XDG_CONFIG_HOME / HOME /
+        // USERPROFILE); resolving it separately here previously lost the
+        // connection history on Windows, where HOME is usually unset.
         // Prefer connections.json; fall back to legacy recent.json on first load.
-        Some(dir.join("connections.json"))
+        Some(ui_shell::config_dir()?.join("connections.json"))
     }
 
     fn legacy_recent_store_path() -> Option<PathBuf> {
-        let home = std::env::var_os("HOME")?;
-        Some(PathBuf::from(home).join(".config/scidata-studio/recent.json"))
+        Some(ui_shell::config_dir()?.join("recent.json"))
     }
 
     fn load_connections(&mut self) {
@@ -344,10 +346,14 @@ impl AppSession {
             .collect()
     }
 
-    /// Concatenate the same variable from multiple files along a synthetic `time` axis.
+    /// Concatenate the same variable from multiple files along a synthetic
+    /// `concat_time` axis.
     ///
     /// Each file must already open successfully and expose `variable` with identical
-    /// trailing spatial shape. The resulting virtual dataset has dims `[time, …]`.
+    /// trailing spatial shape. The resulting virtual dataset has dims
+    /// `[concat_time, …]`; the synthetic name deliberately differs from a
+    /// native `time` dimension so variables that already carry one (the
+    /// common one-step-per-file CF layout) keep both axes.
     pub fn concat_along_time(
         &mut self,
         paths: &[PathBuf],
@@ -400,7 +406,8 @@ impl AppSession {
         }
 
         let nt = opened.len();
-        let mut dims = vec!["time".to_string()];
+        let concat_dim = concat_dim_name(&first_meta.dimensions);
+        let mut dims = vec![concat_dim.clone()];
         dims.extend(first_meta.dimensions.iter().cloned());
         let mut shape = vec![nt];
         shape.extend(first_meta.shape.iter().copied());
@@ -426,7 +433,7 @@ impl AppSession {
         );
 
         let mut root = GroupNode::root();
-        root.dimensions.push(Dimension::new("time", nt));
+        root.dimensions.push(Dimension::new(&concat_dim, nt));
         for (name, len) in first_meta.dimensions.iter().zip(first_meta.shape.iter()) {
             if !root.dimensions.iter().any(|d| d.name == *name) {
                 root.dimensions.push(Dimension::new(name, *len));
@@ -435,7 +442,7 @@ impl AppSession {
         root.variables.push(meta);
         root.attributes.insert(
             "concat_along".into(),
-            AttributeValue::Text("time".into()),
+            AttributeValue::Text(concat_dim.clone()),
         );
 
         let source_paths: Vec<PathBuf> = opened.iter().map(|(p, _)| p.clone()).collect();
@@ -474,6 +481,7 @@ impl AppSession {
 
         let reader: Arc<dyn FormatReader> = Arc::new(VirtualConcatReader {
             variable: variable.to_string(),
+            concat_dim,
             members,
         });
 
@@ -762,7 +770,11 @@ impl AppSession {
             .unwrap_or(1);
         let mut gmin = f64::INFINITY;
         let mut gmax = f64::NEG_INFINITY;
-        for t in 0..len {
+        // Sample at most MAX_MINMAX_SAMPLES steps: this runs synchronously
+        // on the UI thread, and reading every step of a long series (e.g.
+        // hourly for a year) would freeze the interface. The result only
+        // locks the colour scale, so a strided estimate is sufficient.
+        for t in sampled_time_indices(len, MAX_MINMAX_SAMPLES) {
             let mut sel = selection.clone();
             apply_display_limit(&mut sel, meta, MAX_DISPLAY_CELLS);
             sel.set_index(time_name, t);
@@ -1333,9 +1345,37 @@ fn parse_speed_title(title: &str) -> Option<(String, String)> {
     Some((u.to_string(), v.to_string()))
 }
 
-/// Virtual multi-file reader: time index i reads `variable` from member file i.
+/// Cap on time steps read by `estimate_global_minmax`.
+const MAX_MINMAX_SAMPLES: usize = 64;
+
+/// Evenly spaced indices into `0..len`, at most `max_samples` of them,
+/// always including the first and last step.
+fn sampled_time_indices(len: usize, max_samples: usize) -> Vec<usize> {
+    if len <= max_samples {
+        return (0..len).collect();
+    }
+    let max_samples = max_samples.max(2);
+    (0..max_samples)
+        .map(|i| i * (len - 1) / (max_samples - 1))
+        .collect()
+}
+
+/// Name for the synthetic concatenation axis, avoiding collisions with the
+/// variable's native dimensions (notably a native `time`).
+fn concat_dim_name(existing: &[String]) -> String {
+    let mut name = "concat_time".to_string();
+    let mut suffix = 2;
+    while existing.iter().any(|d| d == &name) {
+        name = format!("concat_time_{suffix}");
+        suffix += 1;
+    }
+    name
+}
+
+/// Virtual multi-file reader: concat index i reads `variable` from member file i.
 struct VirtualConcatReader {
     variable: String,
+    concat_dim: String,
     members: Vec<(PathBuf, Arc<dyn FormatReader>, Dataset)>,
 }
 
@@ -1366,18 +1406,27 @@ impl FormatReader for VirtualConcatReader {
                 self.variable
             )));
         }
-        let t_index = selection
+        // Only a single member can be served per read; All/Range would need
+        // stacking, so fail loudly instead of silently returning member 0
+        // as if it were the requested series.
+        let t_index = match selection
             .dims
             .iter()
-            .find(|(n, _)| n == "time")
-            .map(|(_, s)| match s {
-                DimSel::Index(i) => *i,
-                DimSel::Range { start, .. } => *start,
-                DimSel::All { .. } => 0,
-            })
-            .unwrap_or(0);
+            .find(|(n, _)| n == &self.concat_dim)
+            .map(|(_, s)| s)
+        {
+            Some(DimSel::Index(i)) => *i,
+            Some(DimSel::All { .. }) | Some(DimSel::Range { .. }) => {
+                return Err(FormatError::Message(format!(
+                    "concatenated {}: reading multiple files at once (All/Range on {}) \
+                     is not supported yet; select a single index",
+                    self.variable, self.concat_dim
+                )));
+            }
+            None => 0,
+        };
         let (path, reader, member_ds) = self.members.get(t_index).ok_or_else(|| {
-            FormatError::Message(format!("time index {t_index} out of range"))
+            FormatError::Message(format!("{} index {t_index} out of range", self.concat_dim))
         })?;
         let member_meta = member_ds.variable(&self.variable).ok_or_else(|| {
             FormatError::Message(format!(
@@ -1387,7 +1436,7 @@ impl FormatReader for VirtualConcatReader {
             ))
         })?;
         let mut sel = selection.clone();
-        sel.dims.retain(|(n, _)| n != "time");
+        sel.dims.retain(|(n, _)| n != &self.concat_dim);
         // Align selection dim names to the member's native dims.
         for (name, _) in &mut sel.dims {
             if !member_meta.dimensions.iter().any(|d| d == name) {
@@ -1422,4 +1471,82 @@ fn image_write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<
         std::fs::write(path, &body)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concat_dim_name_avoids_native_time() {
+        assert_eq!(
+            concat_dim_name(&["time".into(), "y".into(), "x".into()]),
+            "concat_time"
+        );
+        assert_eq!(concat_dim_name(&["y".into(), "x".into()]), "concat_time");
+        assert_eq!(
+            concat_dim_name(&["concat_time".into(), "time".into()]),
+            "concat_time_2"
+        );
+    }
+
+    #[test]
+    fn sampled_time_indices_caps_and_covers_ends() {
+        assert_eq!(sampled_time_indices(0, 64), Vec::<usize>::new());
+        assert_eq!(sampled_time_indices(3, 64), vec![0, 1, 2]);
+        let sampled = sampled_time_indices(8760, MAX_MINMAX_SAMPLES);
+        assert_eq!(sampled.len(), MAX_MINMAX_SAMPLES);
+        assert_eq!(sampled[0], 0);
+        assert_eq!(*sampled.last().unwrap(), 8759);
+        assert!(sampled.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    fn concat_reader() -> (VirtualConcatReader, Dataset, VariableMetadata) {
+        let reader: Arc<dyn FormatReader> = Arc::new(DemoReader::new());
+        let member_a = reader.open(Path::new("demo://a")).unwrap();
+        let member_b = reader.open(Path::new("demo://b")).unwrap();
+        // Virtual variable as concat_along_time builds it: synthetic
+        // concat_time in front of the native Time/y/x dimensions.
+        let mut meta = member_a.variable("T2").unwrap().clone();
+        meta.dimensions.insert(0, "concat_time".into());
+        meta.shape.insert(0, 2);
+        let virtual_ds = member_a.clone();
+        let concat = VirtualConcatReader {
+            variable: "T2".into(),
+            concat_dim: "concat_time".into(),
+            members: vec![
+                (PathBuf::from("demo://a"), Arc::clone(&reader), member_a),
+                (PathBuf::from("demo://b"), reader, member_b),
+            ],
+        };
+        (concat, virtual_ds, meta)
+    }
+
+    fn concat_selection(concat_sel: DimSel) -> DimensionSelection {
+        DimensionSelection::new("virtual", "T2")
+            .with_dim("concat_time", concat_sel)
+            .with_dim("Time", DimSel::index(0))
+            .with_dim("south_north", DimSel::all())
+            .with_dim("west_east", DimSel::all())
+    }
+
+    #[test]
+    fn concat_reader_serves_single_member_and_keeps_native_time() {
+        let (reader, ds, meta) = concat_reader();
+        let array = reader
+            .read_slice(&ds, &meta, &concat_selection(DimSel::index(1)))
+            .expect("single concat index reads member file");
+        assert_eq!(array.shape, vec![40, 48]);
+    }
+
+    #[test]
+    fn concat_reader_rejects_all_and_range() {
+        let (reader, ds, meta) = concat_reader();
+        for sel in [DimSel::all(), DimSel::range(0, 2)] {
+            let err = reader
+                .read_slice(&ds, &meta, &concat_selection(sel))
+                .expect_err("multi-member reads must error, not truncate");
+            assert!(err.to_string().contains("not supported"), "{err}");
+        }
+    }
 }

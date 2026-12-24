@@ -6,8 +6,8 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, Dimension,
-    DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DType, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
+    Dimension, DimensionSelection, GroupNode, VariableMetadata,
 };
 use data_processing::slice_buffer;
 use format_api::{FormatError, FormatReader, FormatResult};
@@ -259,12 +259,8 @@ impl FormatReader for GribReader {
                 .dims
                 .iter()
                 .find(|(n, _)| n == "time")
-                .map(|(_, s)| s.clone());
-            let t_index = match time_sel {
-                Some(data_core::DimSel::Index(i)) => i,
-                Some(data_core::DimSel::Range { start, .. }) => start,
-                Some(data_core::DimSel::All { .. }) | None => 0,
-            };
+                .map(|(_, s)| s);
+            let t_index = time_index(time_sel)?;
             let msg_no = indices
                 .get(t_index)
                 .copied()
@@ -563,4 +559,41 @@ fn latlon_coordinate_axes<R>(
             units: Some("degrees_east".into()),
         },
     ])
+}
+
+/// Resolve the GRIB time selection to a single message index.
+///
+/// Only `Index` is supported: decoding stacks one message at a time, so an
+/// `All`/`Range` selection cannot be honoured. Returning an explicit error
+/// is deliberate — silently decoding the first message would present a
+/// single field as if it were the requested time series.
+fn time_index(sel: Option<&DimSel>) -> FormatResult<usize> {
+    match sel {
+        Some(DimSel::Index(i)) => Ok(*i),
+        Some(DimSel::All { .. }) | Some(DimSel::Range { .. }) => Err(FormatError::Message(
+            "GRIB time series: reading multiple time steps at once (All/Range) is not \
+             supported yet; select a single time index"
+                .into(),
+        )),
+        // Selections built from variable defaults always carry the time dim;
+        // a missing entry keeps the historical first-step behaviour.
+        None => Ok(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_index_accepts_single_index() {
+        assert_eq!(time_index(Some(&DimSel::index(3))).unwrap(), 3);
+        assert_eq!(time_index(None).unwrap(), 0);
+    }
+
+    #[test]
+    fn time_index_rejects_all_and_range() {
+        assert!(time_index(Some(&DimSel::all())).is_err());
+        assert!(time_index(Some(&DimSel::range(0, 4))).is_err());
+    }
 }

@@ -19,6 +19,7 @@ plot-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+ui-shell.workspace = true
 uuid.workspace = true
 
 [features]
