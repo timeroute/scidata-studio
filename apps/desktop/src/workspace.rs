@@ -1687,7 +1687,12 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
-    fn set_line_axis_source(&mut self, axis: app_core::LineAxis, name: &str, cx: &mut Context<Self>) {
+    fn set_line_axis_source(
+        &mut self,
+        axis: app_core::LineAxis,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(err) = self.session.set_line_axis_source(axis, name) {
             self.error = format!("{err:#}").into();
             cx.notify();
@@ -3560,13 +3565,11 @@ fn axis_choice_menu(
                 for name in &candidates {
                     let name = name.clone();
                     let app = app.clone();
-                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
-                        move |_, _, cx| {
-                            app.update(cx, |this, cx| {
-                                this.set_line_axis_source(axis, &name, cx);
-                            });
-                        },
-                    ));
+                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                        app.update(cx, |this, cx| {
+                            this.set_line_axis_source(axis, &name, cx);
+                        });
+                    }));
                 }
                 menu
             }),

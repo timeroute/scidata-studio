@@ -21,7 +21,12 @@ pub struct VariableMetadata {
 }
 
 impl VariableMetadata {
-    pub fn new(name: impl Into<String>, dtype: DType, dimensions: Vec<String>, shape: Vec<usize>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        dtype: DType,
+        dimensions: Vec<String>,
+        shape: Vec<usize>,
+    ) -> Self {
         Self {
             name: name.into(),
             long_name: None,

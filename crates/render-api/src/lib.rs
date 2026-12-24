@@ -68,7 +68,9 @@ impl Framebuffer {
             (color.r as f32 * src_a + dst.r as f32 * inv).round() as u8,
             (color.g as f32 * src_a + dst.g as f32 * inv).round() as u8,
             (color.b as f32 * src_a + dst.b as f32 * inv).round() as u8,
-            (color.a as f32 + dst.a as f32 * inv).round().clamp(0.0, 255.0) as u8,
+            (color.a as f32 + dst.a as f32 * inv)
+                .round()
+                .clamp(0.0, 255.0) as u8,
         );
     }
 

@@ -354,11 +354,7 @@ impl AppSession {
     /// `[concat_time, …]`; the synthetic name deliberately differs from a
     /// native `time` dimension so variables that already carry one (the
     /// common one-step-per-file CF layout) keep both axes.
-    pub fn concat_along_time(
-        &mut self,
-        paths: &[PathBuf],
-        variable: &str,
-    ) -> Result<DatasetId> {
+    pub fn concat_along_time(&mut self, paths: &[PathBuf], variable: &str) -> Result<DatasetId> {
         if paths.len() < 2 {
             return Err(anyhow!("need at least two files to concatenate"));
         }
@@ -374,11 +370,10 @@ impl AppSession {
             .datasets
             .get(&first_id)
             .ok_or_else(|| anyhow!("first dataset missing"))?;
-        let first_meta = first
-            .dataset
-            .variable(variable)
-            .cloned()
-            .ok_or_else(|| anyhow!("variable {variable} missing in {}", opened[0].0.display()))?;
+        let first_meta =
+            first.dataset.variable(variable).cloned().ok_or_else(|| {
+                anyhow!("variable {variable} missing in {}", opened[0].0.display())
+            })?;
 
         for (path, id) in opened.iter().skip(1) {
             let ds = self
@@ -412,12 +407,7 @@ impl AppSession {
         let mut shape = vec![nt];
         shape.extend(first_meta.shape.iter().copied());
 
-        let mut meta = VariableMetadata::new(
-            variable.to_string(),
-            first_meta.dtype,
-            dims,
-            shape,
-        );
+        let mut meta = VariableMetadata::new(variable.to_string(), first_meta.dtype, dims, shape);
         meta.long_name = first_meta.long_name.clone();
         meta.standard_name = first_meta.standard_name.clone();
         meta.units = first_meta.units.clone();
@@ -446,10 +436,7 @@ impl AppSession {
         );
 
         let source_paths: Vec<PathBuf> = opened.iter().map(|(p, _)| p.clone()).collect();
-        let name = format!(
-            "concat({})[{nt}]",
-            variable
-        );
+        let name = format!("concat({})[{nt}]", variable);
         let id = DatasetId::new();
         let dataset = Dataset {
             id,
@@ -471,11 +458,7 @@ impl AppSession {
                     .datasets
                     .get(mid)
                     .ok_or_else(|| anyhow!("member missing"))?;
-                Ok((
-                    path.clone(),
-                    Arc::clone(&open.reader),
-                    open.dataset.clone(),
-                ))
+                Ok((path.clone(), Arc::clone(&open.reader), open.dataset.clone()))
             })
             .collect::<Result<Vec<_>>>()?;
 
@@ -542,10 +525,7 @@ impl AppSession {
         variable: &str,
         selection: &DimensionSelection,
     ) -> FormatResult<DataArray> {
-        if let Some(cached) =
-            self.cache
-                .get(&dataset_id.to_string(), variable, selection)
-        {
+        if let Some(cached) = self.cache.get(&dataset_id.to_string(), variable, selection) {
             return Ok((*cached).clone());
         }
         let open = self
@@ -557,12 +537,8 @@ impl AppSession {
             .variable(variable)
             .ok_or_else(|| format_api::FormatError::Message(format!("no variable {variable}")))?;
         let array = open.reader.read_slice(&open.dataset, meta, selection)?;
-        self.cache.insert(
-            &dataset_id.to_string(),
-            variable,
-            selection,
-            array.clone(),
-        );
+        self.cache
+            .insert(&dataset_id.to_string(), variable, selection, array.clone());
         Ok(array)
     }
 
@@ -803,7 +779,11 @@ impl AppSession {
     /// Switch the type of an existing plot in place, rebuilding the slice when
     /// moving between 1-D and 2-D presentations.
     pub fn set_plot_kind_at(&mut self, idx: usize, kind: PlotKind) -> Result<()> {
-        let old = self.plots.get(idx).ok_or_else(|| anyhow!("plot missing"))?.clone();
+        let old = self
+            .plots
+            .get(idx)
+            .ok_or_else(|| anyhow!("plot missing"))?
+            .clone();
         // A derived speed plot is a Heatmap, but its payload is computed from
         // U/V instead of being read from the stored variable. Rebuild it when
         // switching back to a normal chart type, even if the kinds match.
@@ -815,13 +795,18 @@ impl AppSession {
 
         let same_family = matches!(
             (old.kind, kind),
-            (PlotKind::Line | PlotKind::Scatter, PlotKind::Line | PlotKind::Scatter)
-                | (PlotKind::Heatmap | PlotKind::Contour, PlotKind::Heatmap | PlotKind::Contour)
+            (
+                PlotKind::Line | PlotKind::Scatter,
+                PlotKind::Line | PlotKind::Scatter
+            ) | (
+                PlotKind::Heatmap | PlotKind::Contour,
+                PlotKind::Heatmap | PlotKind::Contour
+            )
         );
         let mut next = old.clone();
         if !same_family || is_vector_speed {
-            let dataset_id = Uuid::parse_str(&old.dataset_id)
-                .map_err(|e| anyhow!("bad dataset id: {e}"))?;
+            let dataset_id =
+                Uuid::parse_str(&old.dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?;
             let ds = self
                 .dataset(DatasetId(dataset_id))
                 .cloned()
@@ -832,22 +817,18 @@ impl AppSession {
                 .ok_or_else(|| anyhow!("variable missing"))?;
             let selection = Self::selection_for_kind(&ds, &meta, kind);
             next = match kind {
-                PlotKind::Heatmap | PlotKind::Contour => {
-                    PlotDocument::new_heatmap(
-                        old.id.clone(),
-                        old.dataset_id.clone(),
-                        old.variable.clone(),
-                        selection,
-                    )
-                }
-                PlotKind::Line | PlotKind::Scatter => {
-                    PlotDocument::new_line(
-                        old.id.clone(),
-                        old.dataset_id.clone(),
-                        old.variable.clone(),
-                        selection,
-                    )
-                }
+                PlotKind::Heatmap | PlotKind::Contour => PlotDocument::new_heatmap(
+                    old.id.clone(),
+                    old.dataset_id.clone(),
+                    old.variable.clone(),
+                    selection,
+                ),
+                PlotKind::Line | PlotKind::Scatter => PlotDocument::new_line(
+                    old.id.clone(),
+                    old.dataset_id.clone(),
+                    old.variable.clone(),
+                    selection,
+                ),
             };
             next.time_index = old.time_index;
             // Keep user styling for ordinary switches; a derived speed plot
@@ -891,9 +872,8 @@ impl AppSession {
         let dataset_id = self.plots[plot_idx].dataset_id.clone();
         let variable = self.plots[plot_idx].variable.clone();
         let time_index = self.plots[plot_idx].time_index;
-        let ds_id = DatasetId(
-            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
-        );
+        let ds_id =
+            DatasetId(Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?);
         let ds = self
             .dataset(ds_id)
             .ok_or_else(|| anyhow!("dataset missing"))?
@@ -918,9 +898,7 @@ impl AppSession {
                     DimSel::index(time_index.min(len.saturating_sub(1))),
                 ));
             } else {
-                selection
-                    .dims
-                    .push((name.clone(), DimSel::index(len / 2)));
+                selection.dims.push((name.clone(), DimSel::index(len / 2)));
             }
         }
 
@@ -929,11 +907,11 @@ impl AppSession {
         plot.x_dim = Some(axis_dim.to_string());
         profile::apply_default_line_sources(plot);
         plot.x_axis = plot_core::AxisSpec::auto(
-            plot.x_source.clone().unwrap_or_else(|| axis_dim.to_string()),
+            plot.x_source
+                .clone()
+                .unwrap_or_else(|| axis_dim.to_string()),
         );
-        plot.y_axis = plot_core::AxisSpec::auto(
-            plot.y_source.clone().unwrap_or(variable),
-        );
+        plot.y_axis = plot_core::AxisSpec::auto(plot.y_source.clone().unwrap_or(variable));
         if !matches!(plot.kind, PlotKind::Line | PlotKind::Scatter) {
             plot.kind = PlotKind::Line;
         }
@@ -945,9 +923,8 @@ impl AppSession {
     pub fn set_line_axis_source(&mut self, axis: LineAxis, name: &str) -> Result<()> {
         let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
         let dataset_id = self.plots[plot_idx].dataset_id.clone();
-        let ds_id = DatasetId(
-            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
-        );
+        let ds_id =
+            DatasetId(Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?);
         let ds = self
             .dataset(ds_id)
             .ok_or_else(|| anyhow!("dataset missing"))?
@@ -996,12 +973,16 @@ impl AppSession {
     pub fn set_dim_index(&mut self, dim: &str, index: usize) -> Result<()> {
         let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
         let dataset_id = self.plots[plot_idx].dataset_id.clone();
-        let ds_id = DatasetId(
-            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
-        );
+        let ds_id =
+            DatasetId(Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?);
         let len = self
             .dataset(ds_id)
-            .and_then(|ds| ds.dimensions().iter().find(|d| d.name == dim).map(|d| d.length))
+            .and_then(|ds| {
+                ds.dimensions()
+                    .iter()
+                    .find(|d| d.name == dim)
+                    .map(|d| d.length)
+            })
             .unwrap_or(1);
         let plot = &mut self.plots[plot_idx];
         plot.selection
@@ -1023,12 +1004,16 @@ impl AppSession {
     ) -> Result<()> {
         let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
         let dataset_id = self.plots[plot_idx].dataset_id.clone();
-        let ds_id = DatasetId(
-            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
-        );
+        let ds_id =
+            DatasetId(Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?);
         let len = self
             .dataset(ds_id)
-            .and_then(|ds| ds.dimensions().iter().find(|d| d.name == dim).map(|d| d.length))
+            .and_then(|ds| {
+                ds.dimensions()
+                    .iter()
+                    .find(|d| d.name == dim)
+                    .map(|d| d.length)
+            })
             .unwrap_or(1);
         let start = start.min(len.saturating_sub(1));
         let end = end.clamp(start + 1, len);
@@ -1041,12 +1026,16 @@ impl AppSession {
     pub fn cycle_dim_mode(&mut self, dim: &str) -> Result<()> {
         let plot_idx = self.active_plot.ok_or_else(|| anyhow!("no active plot"))?;
         let dataset_id = self.plots[plot_idx].dataset_id.clone();
-        let ds_id = DatasetId(
-            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
-        );
+        let ds_id =
+            DatasetId(Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?);
         let len = self
             .dataset(ds_id)
-            .and_then(|ds| ds.dimensions().iter().find(|d| d.name == dim).map(|d| d.length))
+            .and_then(|ds| {
+                ds.dimensions()
+                    .iter()
+                    .find(|d| d.name == dim)
+                    .map(|d| d.length)
+            })
             .unwrap_or(1);
         let plot = &mut self.plots[plot_idx];
         plot.selection.cycle_mode(dim, len);
@@ -1120,11 +1109,7 @@ impl AppSession {
         }
     }
 
-    fn assemble_line_array(
-        &self,
-        plot: &PlotDocument,
-        raw: DataArray,
-    ) -> FormatResult<DataArray> {
+    fn assemble_line_array(&self, plot: &PlotDocument, raw: DataArray) -> FormatResult<DataArray> {
         let x_source = plot
             .x_source
             .clone()
@@ -1155,8 +1140,7 @@ impl AppSession {
             return Ok(series);
         }
         let ds_id = DatasetId(
-            Uuid::parse_str(&plot.dataset_id)
-                .map_err(|e| FormatError::Message(e.to_string()))?,
+            Uuid::parse_str(&plot.dataset_id).map_err(|e| FormatError::Message(e.to_string()))?,
         );
         let ds = self
             .dataset(ds_id)
@@ -1173,12 +1157,7 @@ impl AppSession {
             return Ok(profile::series_from_values(&array));
         }
         // Dimension without its own coordinate variable: fall back to indexes.
-        if plot
-            .selection
-            .dims
-            .iter()
-            .any(|(name, _)| name == source)
-        {
+        if plot.selection.dims.iter().any(|(name, _)| name == source) {
             return Ok(profile::index_series(raw.len()));
         }
         Err(FormatError::Message(format!(
@@ -1223,9 +1202,8 @@ impl AppSession {
             let plot = &self.plots[plot_idx];
             plot.dataset_id.clone()
         };
-        let ds_id = DatasetId(
-            Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?,
-        );
+        let ds_id =
+            DatasetId(Uuid::parse_str(&dataset_id).map_err(|e| anyhow!("bad dataset id: {e}"))?);
         let ds = self
             .dataset(ds_id)
             .ok_or_else(|| anyhow!("dataset missing"))?

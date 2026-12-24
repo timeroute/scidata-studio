@@ -107,7 +107,10 @@ impl HeatmapPlot {
 
         // Contour overlays via the `contour` crate (d3-contour / smoothed isolines).
         if matches!(doc.kind, PlotKind::Contour) {
-            draw_contours(fb, data, ny, nx, values, vmin, vmax, plot_x0, plot_y0, plot_w, plot_h, x_lo, x_hi, y_lo, y_hi);
+            draw_contours(
+                fb, data, ny, nx, values, vmin, vmax, plot_x0, plot_y0, plot_w, plot_h, x_lo, x_hi,
+                y_lo, y_hi,
+            );
         }
 
         // Colorbar
@@ -335,9 +338,8 @@ fn draw_contours(
 
     let stroke = Rgba::new(252, 252, 255, 245);
     let halo = Rgba::new(12, 14, 18, 110);
-    let rim = |gx: f64, gy: f64| {
-        gx <= 0.6 || gy <= 0.6 || gx >= nx as f64 - 0.6 || gy >= ny as f64 - 0.6
-    };
+    let rim =
+        |gx: f64, gy: f64| gx <= 0.6 || gy <= 0.6 || gx >= nx as f64 - 0.6 || gy >= ny as f64 - 0.6;
 
     for line in &lines {
         for ls in &line.geometry().0 {
@@ -352,7 +354,8 @@ fn draw_contours(
                     return;
                 }
                 let smooth = chaikin(run, 3);
-                let screen: Vec<(f32, f32)> = smooth.iter().map(|&(gx, gy)| to_px(gx, gy)).collect();
+                let screen: Vec<(f32, f32)> =
+                    smooth.iter().map(|&(gx, gy)| to_px(gx, gy)).collect();
                 let densified = densify_screen(&screen, 1.25);
                 for w in densified.windows(2) {
                     let (x0, y0) = w[0];
@@ -422,13 +425,7 @@ fn densify_screen(points: &[(f32, f32)], step_px: f32) -> Vec<(f32, f32)> {
     out
 }
 
-fn grid_axis(
-    data: &DataArray,
-    coord_idx: usize,
-    len: usize,
-    lo: f64,
-    hi: f64,
-) -> (f64, f64) {
+fn grid_axis(data: &DataArray, coord_idx: usize, len: usize, lo: f64, hi: f64) -> (f64, f64) {
     if let Some(c) = data.coordinates.get(coord_idx) {
         if c.values.len() == len && len >= 2 {
             let a = c.values[0];

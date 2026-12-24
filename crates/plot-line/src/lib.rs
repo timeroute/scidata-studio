@@ -79,10 +79,7 @@ impl LinePlot {
         } else {
             (xmin, xmax, ymin, ymax)
         };
-        if ![xmin, xmax, ymin, ymax]
-            .into_iter()
-            .all(f64::is_finite)
-        {
+        if ![xmin, xmax, ymin, ymax].into_iter().all(f64::is_finite) {
             return renderer;
         }
 

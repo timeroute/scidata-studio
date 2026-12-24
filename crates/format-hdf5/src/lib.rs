@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
-    Dimension, DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DType, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
+    Dimension, DimensionSelection, GroupNode, VariableMetadata,
 };
 use data_processing::{array_from_packed_slice, slice_buffer};
 use format_api::{FormatError, FormatReader, FormatResult};
@@ -56,7 +56,9 @@ impl FormatReader for Hdf5Reader {
             source: PathBuf::from(path),
             format: DatasetFormat::Hdf5,
             size_bytes: meta.as_ref().map(|m| m.len()),
-            modified: meta.and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")),
+            modified: meta
+                .and_then(|m| m.modified().ok())
+                .map(|t| format!("{t:?}")),
             root,
             source_paths: Vec::new(),
             concat_variable: None,
@@ -94,13 +96,7 @@ impl FormatReader for Hdf5Reader {
         let coords = full_coords_from_file(&file, variable, &shape);
 
         Ok(slice_buffer(
-            dataset.id,
-            variable,
-            &shape,
-            &values,
-            None,
-            &coords,
-            selection,
+            dataset.id, variable, &shape, &values, None, &coords, selection,
         )
         .map_err(|e| FormatError::Message(e.to_string()))?)
     }
@@ -407,9 +403,9 @@ fn read_dimension_list_names(ds: &hdf5::Dataset, nd: usize) -> Option<Vec<String
     if let Ok(arr) = attr.read_1d::<VarLenArray<ObjectReference1>>() {
         let mut out = Vec::with_capacity(nd);
         for i in 0..nd {
-            let name = arr.get(i).and_then(|refs| {
-                refs.iter().find_map(|r| dereference_scale_name(ds, r))
-            });
+            let name = arr
+                .get(i)
+                .and_then(|refs| refs.iter().find_map(|r| dereference_scale_name(ds, r)));
             out.push(name.unwrap_or_default());
         }
         if out.iter().any(|s| !s.is_empty()) {

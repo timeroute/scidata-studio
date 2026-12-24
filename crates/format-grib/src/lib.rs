@@ -116,9 +116,7 @@ impl FormatReader for GribReader {
         }
 
         if messages.is_empty() {
-            return Err(FormatError::Message(
-                "GRIB open failed: no messages".into(),
-            ));
+            return Err(FormatError::Message("GRIB open failed: no messages".into()));
         }
 
         root.attributes.insert(
@@ -128,9 +126,7 @@ impl FormatReader for GribReader {
         if truncated {
             root.attributes.insert(
                 "truncated".into(),
-                AttributeValue::Text(format!(
-                    "only first {MAX_LISTED_MESSAGES} messages listed"
-                )),
+                AttributeValue::Text(format!("only first {MAX_LISTED_MESSAGES} messages listed")),
             );
         }
 
@@ -170,12 +166,7 @@ impl FormatReader for GribReader {
 
             // Sort by forecast time when available, else message order.
             let mut ordered = members;
-            ordered.sort_by_key(|&i| {
-                (
-                    messages[i].forecast.unwrap_or(i64::MAX),
-                    messages[i].index,
-                )
-            });
+            ordered.sort_by_key(|&i| (messages[i].forecast.unwrap_or(i64::MAX), messages[i].index));
             let nt = ordered.len();
             let base = sanitize_var_name(&first.long_name, &first.level_key);
             let name = unique_name(&mut used_names, &base);
@@ -210,7 +201,11 @@ impl FormatReader for GribReader {
             root.dimensions.push(Dimension::new("y", max_y));
             root.dimensions.push(Dimension::new("x", max_x));
         }
-        if root.variables.iter().any(|v| v.dimensions.iter().any(|d| d == "time")) {
+        if root
+            .variables
+            .iter()
+            .any(|v| v.dimensions.iter().any(|d| d == "time"))
+        {
             let tmax = root
                 .variables
                 .iter()
@@ -221,7 +216,7 @@ impl FormatReader for GribReader {
             root.dimensions.insert(0, Dimension::new("time", tmax));
         }
 
-        // Also keep raw msg_NNNN entries for direct indexing when not grouped? 
+        // Also keep raw msg_NNNN entries for direct indexing when not grouped?
         // Grouping already covers singles; skip duplicate msg_ list to avoid UI clutter.
 
         let meta = std::fs::metadata(path).ok();
@@ -235,7 +230,9 @@ impl FormatReader for GribReader {
             source: PathBuf::from(path),
             format: DatasetFormat::Grib,
             size_bytes: meta.as_ref().map(|m| m.len()),
-            modified: meta.and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")),
+            modified: meta
+                .and_then(|m| m.modified().ok())
+                .map(|t| format!("{t:?}")),
             root,
             source_paths: Vec::new(),
             concat_variable: None,
@@ -261,11 +258,10 @@ impl FormatReader for GribReader {
                 .find(|(n, _)| n == "time")
                 .map(|(_, s)| s);
             let t_index = time_index(time_sel)?;
-            let msg_no = indices
-                .get(t_index)
-                .copied()
-                .ok_or_else(|| FormatError::Message(format!("time index {t_index} out of range")))?
-                as usize;
+            let msg_no =
+                indices.get(t_index).copied().ok_or_else(|| {
+                    FormatError::Message(format!("time index {t_index} out of range"))
+                })? as usize;
 
             let (_key, submessage) = grib
                 .iter()
@@ -336,11 +332,7 @@ fn decode_message_slice<R: grib::Grib2Read>(
     };
 
     let y_name = if coords.is_some() { "latitude" } else { "y" };
-    let x_name = if coords.is_some() {
-        "longitude"
-    } else {
-        "x"
-    };
+    let x_name = if coords.is_some() { "longitude" } else { "x" };
 
     let coords = coords
         .map(|mut c| {
@@ -371,16 +363,10 @@ fn decode_message_slice<R: grib::Grib2Read>(
     let mut sel = selection.clone();
     sel.dims.retain(|(n, _)| n != "time");
 
-    Ok(slice_buffer(
-        dataset_id,
-        &meta,
-        &shape,
-        &values,
-        None,
-        &coords,
-        &sel,
+    Ok(
+        slice_buffer(dataset_id, &meta, &shape, &values, None, &coords, &sel)
+            .map_err(|e| FormatError::Message(e.to_string()))?,
     )
-    .map_err(|e| FormatError::Message(e.to_string()))?)
 }
 
 fn level_key_from_meta(meta: &VariableMetadata) -> String {
@@ -436,8 +422,10 @@ fn unique_name(used: &mut HashMap<String, usize>, base: &str) -> String {
 
 fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMetadata) {
     let discipline = sub.indicator().discipline;
-    meta.attributes
-        .insert("discipline".into(), AttributeValue::Int(i64::from(discipline)));
+    meta.attributes.insert(
+        "discipline".into(),
+        AttributeValue::Int(i64::from(discipline)),
+    );
 
     let category = sub.prod_def().parameter_category();
     let parameter = sub.prod_def().parameter_number();
@@ -458,11 +446,14 @@ fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMet
             meta.long_name = Some(desc.clone());
             meta.standard_name = Some(desc);
         } else {
-            let fallback = format!("discipline={discipline}/category={category}/number={parameter}");
+            let fallback =
+                format!("discipline={discipline}/category={category}/number={parameter}");
             meta.long_name = Some(fallback.clone());
             meta.standard_name = Some(fallback);
-            meta.attributes
-                .insert("parameter_name".into(), AttributeValue::Text(looked_up.to_string()));
+            meta.attributes.insert(
+                "parameter_name".into(),
+                AttributeValue::Text(looked_up.to_string()),
+            );
         }
     } else if meta.long_name.is_none() {
         meta.long_name = Some(meta.name.clone());

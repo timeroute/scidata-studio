@@ -33,8 +33,12 @@ pub fn render_vector_overlay(
         return;
     }
 
-    let (x_lo, x_hi) = axis_extent(u, 1).or_else(|| axis_extent(v, 1)).unwrap_or((0.0, (nx - 1) as f64));
-    let (y_lo, y_hi) = axis_extent(u, 0).or_else(|| axis_extent(v, 0)).unwrap_or((0.0, (ny - 1) as f64));
+    let (x_lo, x_hi) = axis_extent(u, 1)
+        .or_else(|| axis_extent(v, 1))
+        .unwrap_or((0.0, (nx - 1) as f64));
+    let (y_lo, y_hi) = axis_extent(u, 0)
+        .or_else(|| axis_extent(v, 0))
+        .unwrap_or((0.0, (ny - 1) as f64));
     let (x_lo, x_hi, y_lo, y_hi) = if let Some(view) = view {
         (view.x_min, view.x_max, view.y_min, view.y_max)
     } else {
@@ -214,12 +218,16 @@ mod tests {
             coordinates: vec![
                 CoordinateAxis {
                     name: "lat".into(),
-                    values: (0..ny).map(|j| -90.0 + 180.0 * j as f64 / (ny - 1).max(1) as f64).collect(),
+                    values: (0..ny)
+                        .map(|j| -90.0 + 180.0 * j as f64 / (ny - 1).max(1) as f64)
+                        .collect(),
                     units: Some("degrees_north".into()),
                 },
                 CoordinateAxis {
                     name: "lon".into(),
-                    values: (0..nx).map(|i| -180.0 + 360.0 * i as f64 / (nx - 1).max(1) as f64).collect(),
+                    values: (0..nx)
+                        .map(|i| -180.0 + 360.0 * i as f64 / (nx - 1).max(1) as f64)
+                        .collect(),
                     units: Some("degrees_east".into()),
                 },
             ],

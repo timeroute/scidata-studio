@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{Duration, TimeZone, Utc};
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, Dimension,
-    DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DType, DataArray, Dataset, DatasetFormat, DatasetId, Dimension,
+    DimensionSelection, GroupNode, VariableMetadata,
 };
 use data_processing::slice_buffer;
 use format_api::{FormatError, FormatReader, FormatResult};
@@ -125,10 +125,7 @@ fn build_wrf_demo() -> DemoStore {
         "TITLE".into(),
         AttributeValue::Text("SciData Studio WRF-like demo".into()),
     );
-    attrs.insert(
-        "MAP_PROJ".into(),
-        AttributeValue::Int(1),
-    );
+    attrs.insert("MAP_PROJ".into(), AttributeValue::Int(1));
     attrs.insert(
         "SIMULATION_START_DATE".into(),
         AttributeValue::Text("2024-01-01_00:00:00".into()),
@@ -160,12 +157,8 @@ fn build_wrf_demo() -> DemoStore {
     let time_vals: Vec<f64> = (0..n_time)
         .map(|i| (start + Duration::hours(i as i64)).timestamp() as f64)
         .collect();
-    let lat: Vec<f64> = (0..n_y)
-        .map(|j| 30.0 + j as f64 * 0.1)
-        .collect();
-    let lon: Vec<f64> = (0..n_x)
-        .map(|i| 110.0 + i as f64 * 0.1)
-        .collect();
+    let lat: Vec<f64> = (0..n_y).map(|j| 30.0 + j as f64 * 0.1).collect();
+    let lon: Vec<f64> = (0..n_x).map(|i| 110.0 + i as f64 * 0.1).collect();
     let levels: Vec<f64> = (0..n_z).map(|k| 1000.0 - k as f64 * 100.0).collect();
 
     let mut vars = HashMap::new();
@@ -222,10 +215,7 @@ fn build_wrf_demo() -> DemoStore {
     }
 
     // U10 / V10
-    for (name, long_name, phase) in [
-        ("U10", "U at 10m", 0.0),
-        ("V10", "V at 10m", 0.5),
-    ] {
+    for (name, long_name, phase) in [("U10", "U at 10m", 0.0), ("V10", "V at 10m", 0.5)] {
         let mut meta = VariableMetadata::new(
             name,
             DType::F32,
@@ -239,8 +229,7 @@ fn build_wrf_demo() -> DemoStore {
             for j in 0..n_y {
                 for i in 0..n_x {
                     let idx = t * n_y * n_x + j * n_x + i;
-                    values[idx] = 3.0
-                        * ((i as f64 / 8.0 + t as f64 * 0.2 + phase).sin())
+                    values[idx] = 3.0 * ((i as f64 / 8.0 + t as f64 * 0.2 + phase).sin())
                         + 1.5 * ((j as f64 / 10.0).cos());
                 }
             }
@@ -292,7 +281,8 @@ fn build_wrf_demo() -> DemoStore {
                 for j in 0..n_y {
                     for i in 0..n_x {
                         let idx = ((t * n_z + k) * n_y + j) * n_x + i;
-                        values[idx] = 290.0 + k as f64 * 3.0
+                        values[idx] = 290.0
+                            + k as f64 * 3.0
                             + 2.0 * (t as f64 * 0.3).sin()
                             + 0.5 * ((i + j) as f64 * 0.05).cos();
                     }

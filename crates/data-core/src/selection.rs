@@ -133,8 +133,7 @@ impl DimensionSelection {
 
     pub fn from_variable_defaults(dataset_id: impl Into<String>, meta: &VariableMetadata) -> Self {
         let mut sel = Self::new(dataset_id, meta.name.clone());
-        for (i, (name, &len)) in meta.dimensions.iter().zip(meta.shape.iter()).enumerate()
-        {
+        for (i, (name, &len)) in meta.dimensions.iter().zip(meta.shape.iter()).enumerate() {
             // Heuristic: fix leading time-like dims to 0, keep spatial axes.
             let lower = name.to_ascii_lowercase();
             let is_time = lower.contains("time") || lower == "t";
@@ -173,8 +172,10 @@ impl DimensionSelection {
             });
         }
         let mut out = Vec::new();
-        for ((name, sel), (expected_name, &len)) in
-            self.dims.iter().zip(meta.dimensions.iter().zip(meta.shape.iter()))
+        for ((name, sel), (expected_name, &len)) in self
+            .dims
+            .iter()
+            .zip(meta.dimensions.iter().zip(meta.shape.iter()))
         {
             if name != expected_name {
                 return Err(SelectionError::DimensionNameMismatch {

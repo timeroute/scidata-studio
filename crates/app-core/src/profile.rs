@@ -1,8 +1,6 @@
 //! Line/scatter axis sources for profiles and other 1-D series.
 
-use data_core::{
-    CoordinateAxis, DataArray, Dataset, DimSel, DimensionSelection, VariableMetadata,
-};
+use data_core::{CoordinateAxis, DataArray, Dataset, DimSel, DimensionSelection, VariableMetadata};
 use plot_core::PlotDocument;
 
 /// Which plot axis a series is assigned to.
@@ -44,8 +42,7 @@ pub fn default_line_axis_sources(
 }
 
 pub fn apply_default_line_sources(doc: &mut PlotDocument) {
-    let (x_source, y_source) =
-        default_line_axis_sources(&doc.variable, doc.x_dim.as_deref());
+    let (x_source, y_source) = default_line_axis_sources(&doc.variable, doc.x_dim.as_deref());
     doc.x_source = x_source;
     doc.y_source = y_source;
 }

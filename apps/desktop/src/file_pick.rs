@@ -101,10 +101,7 @@ pub fn pick_open_files(title: &str) -> PickOutcomeMulti {
             "No file dialog backend (need xdg-desktop-portal or zenity)",
         );
     }
-    match rfd::FileDialog::new()
-        .set_title(title)
-        .pick_files()
-    {
+    match rfd::FileDialog::new().set_title(title).pick_files() {
         Some(paths) if !paths.is_empty() => PickOutcomeMulti::Paths(paths),
         Some(_) | None => PickOutcomeMulti::Cancelled,
     }
