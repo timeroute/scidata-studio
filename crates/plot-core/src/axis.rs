@@ -115,14 +115,14 @@ fn label_decimals(ticks: &[f64], step: f64) -> usize {
 }
 
 fn sci_decimals(mag: f64, step: f64) -> usize {
-    if !(step > 0.0) || !step.is_finite() || !(mag > 0.0) {
+    if step <= 0.0 || !step.is_finite() || mag <= 0.0 || mag.is_nan() {
         return 2;
     }
     (mag.log10() - step.log10()).ceil().clamp(0.0, 6.0) as usize
 }
 
 fn linear_decimals(step: f64) -> usize {
-    if !(step > 0.0) || !step.is_finite() || step >= 1.0 {
+    if step <= 0.0 || !step.is_finite() || step >= 1.0 {
         return 0;
     }
     (-step.log10()).ceil().clamp(0.0, 6.0) as usize

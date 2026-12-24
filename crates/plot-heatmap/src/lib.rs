@@ -83,14 +83,15 @@ impl HeatmapPlot {
         let plot_w = (plot_x1 - plot_x0).max(1.0);
         let plot_h = (plot_y1 - plot_y0).max(1.0);
 
-        for py in 0..plot_h as i32 {
-            for px in 0..plot_w as i32 {
-                let u = (px as f32 + 0.5) / plot_w;
-                let v = (py as f32 + 0.5) / plot_h;
-                let world_x = x_lo + (x_hi - x_lo) * u as f64;
-                let world_y = y_hi - (y_hi - y_lo) * v as f64; // top = high y in display
-                let i = world_to_index(data, 1, world_x, nx);
-                let j = world_to_index(data, 0, world_y, ny);
+        // The column index depends only on px and the row index only on py,
+        // so resolve each axis once instead of scanning the coordinate axis
+        // for every pixel (plot_w + plot_h lookups, not plot_w * plot_h).
+        let col_indices = axis_pixel_indices(data, 1, nx, plot_w, x_lo, x_hi, false);
+        let row_indices = axis_pixel_indices(data, 0, ny, plot_h, y_lo, y_hi, true);
+        for (py, &j) in row_indices.iter().enumerate() {
+            for (px, &i) in col_indices.iter().enumerate() {
+                let px = px as i32;
+                let py = py as i32;
                 let idx = j * nx + i;
                 let color = if data.mask.is_valid(idx) {
                     cmap.map_value(values[idx], vmin, vmax)
@@ -106,7 +107,10 @@ impl HeatmapPlot {
 
         // Contour overlays via the `contour` crate (d3-contour / smoothed isolines).
         if matches!(doc.kind, PlotKind::Contour) {
-            draw_contours(fb, data, ny, nx, values, vmin, vmax, plot_x0, plot_y0, plot_w, plot_h, x_lo, x_hi, y_lo, y_hi);
+            draw_contours(
+                fb, data, ny, nx, values, vmin, vmax, plot_x0, plot_y0, plot_w, plot_h, x_lo, x_hi,
+                y_lo, y_hi,
+            );
         }
 
         // Colorbar
@@ -255,20 +259,20 @@ fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
 }
 
 fn world_to_index(data: &DataArray, coord_idx: usize, world: f64, fallback_len: usize) -> usize {
-    if let Some(c) = data.coordinates.get(coord_idx) {
-        if c.values.len() >= 2 {
-            // Nearest sample along the axis (handles non-uniform lightly).
-            let mut best = 0usize;
-            let mut best_d = f64::INFINITY;
-            for (i, &v) in c.values.iter().enumerate() {
-                let d = (v - world).abs();
-                if d < best_d {
-                    best_d = d;
-                    best = i;
-                }
+    if let Some(c) = data.coordinates.get(coord_idx)
+        && c.values.len() >= 2
+    {
+        // Nearest sample along the axis (handles non-uniform lightly).
+        let mut best = 0usize;
+        let mut best_d = f64::INFINITY;
+        for (i, &v) in c.values.iter().enumerate() {
+            let d = (v - world).abs();
+            if d < best_d {
+                best_d = d;
+                best = i;
             }
-            return best.min(fallback_len.saturating_sub(1));
         }
+        return best.min(fallback_len.saturating_sub(1));
     }
     let (lo, hi) = axis_extent(data, coord_idx).unwrap_or((0.0, (fallback_len - 1) as f64));
     let span = (hi - lo).abs().max(f64::EPSILON);
@@ -276,6 +280,7 @@ fn world_to_index(data: &DataArray, coord_idx: usize, world: f64, fallback_len: 
     ((t * (fallback_len - 1) as f64).round() as usize).min(fallback_len - 1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_contours(
     fb: &mut Framebuffer,
     data: &DataArray,
@@ -334,9 +339,8 @@ fn draw_contours(
 
     let stroke = Rgba::new(252, 252, 255, 245);
     let halo = Rgba::new(12, 14, 18, 110);
-    let rim = |gx: f64, gy: f64| {
-        gx <= 0.6 || gy <= 0.6 || gx >= nx as f64 - 0.6 || gy >= ny as f64 - 0.6
-    };
+    let rim =
+        |gx: f64, gy: f64| gx <= 0.6 || gy <= 0.6 || gx >= nx as f64 - 0.6 || gy >= ny as f64 - 0.6;
 
     for line in &lines {
         for ls in &line.geometry().0 {
@@ -351,7 +355,8 @@ fn draw_contours(
                     return;
                 }
                 let smooth = chaikin(run, 3);
-                let screen: Vec<(f32, f32)> = smooth.iter().map(|&(gx, gy)| to_px(gx, gy)).collect();
+                let screen: Vec<(f32, f32)> =
+                    smooth.iter().map(|&(gx, gy)| to_px(gx, gy)).collect();
                 let densified = densify_screen(&screen, 1.25);
                 for w in densified.windows(2) {
                     let (x0, y0) = w[0];
@@ -421,22 +426,113 @@ fn densify_screen(points: &[(f32, f32)], step_px: f32) -> Vec<(f32, f32)> {
     out
 }
 
-fn grid_axis(
-    data: &DataArray,
-    coord_idx: usize,
-    len: usize,
-    lo: f64,
-    hi: f64,
-) -> (f64, f64) {
-    if let Some(c) = data.coordinates.get(coord_idx) {
-        if c.values.len() == len && len >= 2 {
-            let a = c.values[0];
-            let b = c.values[len - 1];
-            return (a, (b - a) / (len - 1) as f64);
-        }
+fn grid_axis(data: &DataArray, coord_idx: usize, len: usize, lo: f64, hi: f64) -> (f64, f64) {
+    if let Some(c) = data.coordinates.get(coord_idx)
+        && c.values.len() == len
+        && len >= 2
+    {
+        let a = c.values[0];
+        let b = c.values[len - 1];
+        return (a, (b - a) / (len - 1) as f64);
     }
     if len <= 1 {
         return (lo, 1.0);
     }
     (lo, (hi - lo) / (len - 1) as f64)
+}
+
+/// Resolve the data index for every pixel along one plot axis.
+///
+/// `invert` flips the mapping so pixel 0 is the high end (display rows:
+/// top = high y). Uses the exact same world-coordinate math the per-pixel
+/// loop used before, so rendered output is unchanged.
+fn axis_pixel_indices(
+    data: &DataArray,
+    coord_idx: usize,
+    len: usize,
+    plot_len: f32,
+    lo: f64,
+    hi: f64,
+    invert: bool,
+) -> Vec<usize> {
+    (0..plot_len as i32)
+        .map(|p| {
+            let t = (p as f32 + 0.5) / plot_len;
+            let world = if invert {
+                hi - (hi - lo) * t as f64
+            } else {
+                lo + (hi - lo) * t as f64
+            };
+            world_to_index(data, coord_idx, world, len)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use data_core::{CoordinateAxis, DType, DataMask, DatasetId};
+
+    fn grid(ny: usize, nx: usize, y_coords: Vec<f64>, x_coords: Vec<f64>) -> DataArray {
+        DataArray {
+            dataset_id: DatasetId::new(),
+            variable: "field".into(),
+            dtype: DType::F64,
+            shape: vec![ny, nx],
+            values: vec![0.0; ny * nx],
+            mask: DataMask::all_valid(ny * nx),
+            coordinates: vec![
+                CoordinateAxis {
+                    name: "y".into(),
+                    values: y_coords,
+                    units: None,
+                },
+                CoordinateAxis {
+                    name: "x".into(),
+                    values: x_coords,
+                    units: None,
+                },
+            ],
+            units: None,
+            long_name: None,
+        }
+    }
+
+    /// The precomputed per-axis indices must match the old per-pixel
+    /// world_to_index calls exactly, including non-uniform axes.
+    #[test]
+    fn axis_pixel_indices_match_per_pixel_lookup() {
+        let y_coords = vec![-30.0, -10.0, 0.0, 5.0, 40.0];
+        let x_coords = vec![100.0, 101.0, 103.0, 110.0, 130.0, 131.0];
+        let data = grid(5, 6, y_coords, x_coords);
+        let (plot_w, plot_h) = (37.0f32, 23.0f32);
+        let (x_lo, x_hi, y_lo, y_hi) = (99.0, 132.0, -32.0, 42.0);
+
+        let cols = axis_pixel_indices(&data, 1, 6, plot_w, x_lo, x_hi, false);
+        assert_eq!(cols.len(), plot_w as usize);
+        for (px, &i) in cols.iter().enumerate() {
+            let u = (px as f32 + 0.5) / plot_w;
+            let world_x = x_lo + (x_hi - x_lo) * u as f64;
+            assert_eq!(i, world_to_index(&data, 1, world_x, 6), "px={px}");
+        }
+
+        let rows = axis_pixel_indices(&data, 0, 5, plot_h, y_lo, y_hi, true);
+        assert_eq!(rows.len(), plot_h as usize);
+        for (py, &j) in rows.iter().enumerate() {
+            let v = (py as f32 + 0.5) / plot_h;
+            let world_y = y_hi - (y_hi - y_lo) * v as f64;
+            assert_eq!(j, world_to_index(&data, 0, world_y, 5), "py={py}");
+        }
+        // Top row is the high-y end, bottom row the low-y end.
+        assert_eq!(rows[0], 4);
+        assert_eq!(*rows.last().unwrap(), 0);
+    }
+
+    #[test]
+    fn axis_pixel_indices_without_coordinates() {
+        let mut data = grid(4, 4, vec![], vec![]);
+        data.coordinates.clear();
+        let cols = axis_pixel_indices(&data, 1, 4, 8.0, 0.0, 3.0, false);
+        assert_eq!(cols, vec![0, 1, 1, 1, 2, 2, 2, 3]);
+    }
 }

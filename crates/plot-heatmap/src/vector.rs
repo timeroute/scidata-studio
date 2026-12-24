@@ -8,6 +8,7 @@ use render_api::{Framebuffer, Rgba};
 ///
 /// `stride` of `0` (or when callers want auto) picks a step so there are
 /// roughly 20–40 arrows along the longer grid axis.
+#[allow(clippy::too_many_arguments)]
 pub fn render_vector_overlay(
     fb: &mut Framebuffer,
     u: &DataArray,
@@ -33,8 +34,12 @@ pub fn render_vector_overlay(
         return;
     }
 
-    let (x_lo, x_hi) = axis_extent(u, 1).or_else(|| axis_extent(v, 1)).unwrap_or((0.0, (nx - 1) as f64));
-    let (y_lo, y_hi) = axis_extent(u, 0).or_else(|| axis_extent(v, 0)).unwrap_or((0.0, (ny - 1) as f64));
+    let (x_lo, x_hi) = axis_extent(u, 1)
+        .or_else(|| axis_extent(v, 1))
+        .unwrap_or((0.0, (nx - 1) as f64));
+    let (y_lo, y_hi) = axis_extent(u, 0)
+        .or_else(|| axis_extent(v, 0))
+        .unwrap_or((0.0, (ny - 1) as f64));
     let (x_lo, x_hi, y_lo, y_hi) = if let Some(view) = view {
         (view.x_min, view.x_max, view.y_min, view.y_max)
     } else {
@@ -148,7 +153,7 @@ fn auto_stride(nx: usize, ny: usize) -> usize {
     let longer = nx.max(ny).max(1);
     // Target ~28 arrows along the longer axis.
     let target = 28usize;
-    ((longer + target - 1) / target).clamp(1, longer)
+    longer.div_ceil(target).clamp(1, longer)
 }
 
 fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
@@ -158,6 +163,7 @@ fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
     Some((lo, hi))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cell_world(
     u: &DataArray,
     v: &DataArray,
@@ -214,12 +220,16 @@ mod tests {
             coordinates: vec![
                 CoordinateAxis {
                     name: "lat".into(),
-                    values: (0..ny).map(|j| -90.0 + 180.0 * j as f64 / (ny - 1).max(1) as f64).collect(),
+                    values: (0..ny)
+                        .map(|j| -90.0 + 180.0 * j as f64 / (ny - 1).max(1) as f64)
+                        .collect(),
                     units: Some("degrees_north".into()),
                 },
                 CoordinateAxis {
                     name: "lon".into(),
-                    values: (0..nx).map(|i| -180.0 + 360.0 * i as f64 / (nx - 1).max(1) as f64).collect(),
+                    values: (0..nx)
+                        .map(|i| -180.0 + 360.0 * i as f64 / (nx - 1).max(1) as f64)
+                        .collect(),
                     units: Some("degrees_east".into()),
                 },
             ],

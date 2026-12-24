@@ -1,8 +1,6 @@
 //! Line/scatter axis sources for profiles and other 1-D series.
 
-use data_core::{
-    CoordinateAxis, DataArray, Dataset, DimSel, DimensionSelection, VariableMetadata,
-};
+use data_core::{CoordinateAxis, DataArray, Dataset, DimSel, DimensionSelection, VariableMetadata};
 use plot_core::PlotDocument;
 
 /// Which plot axis a series is assigned to.
@@ -44,8 +42,7 @@ pub fn default_line_axis_sources(
 }
 
 pub fn apply_default_line_sources(doc: &mut PlotDocument) {
-    let (x_source, y_source) =
-        default_line_axis_sources(&doc.variable, doc.x_dim.as_deref());
+    let (x_source, y_source) = default_line_axis_sources(&doc.variable, doc.x_dim.as_deref());
     doc.x_source = x_source;
     doc.y_source = y_source;
 }
@@ -87,17 +84,17 @@ pub fn aligned_selection(
     free_dim: Option<&str>,
 ) -> DimensionSelection {
     let mut selection = DimensionSelection::new(dataset_id, meta.name.clone());
-    for (name, &len) in meta.dimensions.iter().zip(meta.shape.iter()) {
+    for (name, &_len) in meta.dimensions.iter().zip(meta.shape.iter()) {
         let sel = if free_dim == Some(name.as_str()) {
             DimSel::all()
         } else if let Some((_, plot_sel)) = plot.selection.dims.iter().find(|(n, _)| n == name) {
             if plot_sel.reduces() {
                 plot_sel.clone()
             } else {
-                DimSel::index(0.min(len.saturating_sub(1)))
+                DimSel::index(0)
             }
         } else {
-            DimSel::index(0.min(len.saturating_sub(1)))
+            DimSel::index(0)
         };
         selection.dims.push((name.clone(), sel));
     }

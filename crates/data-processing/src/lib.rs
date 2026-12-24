@@ -80,11 +80,7 @@ pub fn slice_buffer(
         let flat = flat_index(picked, &strides);
         let raw = full_values[flat];
         let valid = full_mask.map(|m| m[flat]).unwrap_or(raw.is_finite());
-        let decoded = if valid {
-            meta.decode_value(raw)
-        } else {
-            None
-        };
+        let decoded = if valid { meta.decode_value(raw) } else { None };
         match decoded {
             Some(v) => {
                 values.push(v);
@@ -136,10 +132,7 @@ fn walk_indices(axes: &[Vec<usize>], current: &mut Vec<usize>, visit: &mut dyn F
 pub const MAX_DISPLAY_CELLS: usize = 1_048_576;
 
 /// Build a default selection that yields a 2D field when possible, else 1D.
-pub fn default_plot_selection(
-    dataset_id: &str,
-    meta: &VariableMetadata,
-) -> DimensionSelection {
+pub fn default_plot_selection(dataset_id: &str, meta: &VariableMetadata) -> DimensionSelection {
     DimensionSelection::from_variable_defaults(dataset_id, meta)
 }
 

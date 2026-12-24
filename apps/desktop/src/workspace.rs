@@ -1467,11 +1467,9 @@ impl StudioApp {
             || (matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour) && array.rank() < 2);
         let collapsed_heatmap =
             matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour) && array.rank() < 2;
-        if seed_view {
-            if self.interaction.view.is_none() || collapsed_heatmap {
-                self.interaction.view = None;
-                self.seed_view_from_axes(plot, &array);
-            }
+        if seed_view && (self.interaction.view.is_none() || collapsed_heatmap) {
+            self.interaction.view = None;
+            self.seed_view_from_axes(plot, &array);
         }
         let (w, h) = self.plot_size;
         let view = if seed_view {
@@ -1630,6 +1628,15 @@ impl StudioApp {
                 self.sync_plot_chrome(&mut plot, cx);
                 match self.render_plot_framebuffer(&mut plot, false) {
                     Ok((img, _)) => {
+                        // Write the resolved colour scale back like the left
+                        // plot does, or every rebuild_compare (including
+                        // time stepping) re-estimates it from scratch.
+                        if let Some(active) = self.session.active_plot_mut() {
+                            active.x_axis = plot.x_axis.clone();
+                            active.y_axis = plot.y_axis.clone();
+                            active.vmin = plot.vmin;
+                            active.vmax = plot.vmax;
+                        }
                         self.plot_image_right = Some(img);
                     }
                     Err(err) => {
@@ -1678,7 +1685,12 @@ impl StudioApp {
         self.rebuild_plot(cx);
     }
 
-    fn set_line_axis_source(&mut self, axis: app_core::LineAxis, name: &str, cx: &mut Context<Self>) {
+    fn set_line_axis_source(
+        &mut self,
+        axis: app_core::LineAxis,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
         if let Err(err) = self.session.set_line_axis_source(axis, name) {
             self.error = format!("{err:#}").into();
             cx.notify();
@@ -3551,13 +3563,11 @@ fn axis_choice_menu(
                 for name in &candidates {
                     let name = name.clone();
                     let app = app.clone();
-                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(
-                        move |_, _, cx| {
-                            app.update(cx, |this, cx| {
-                                this.set_line_axis_source(axis, &name, cx);
-                            });
-                        },
-                    ));
+                    menu = menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                        app.update(cx, |this, cx| {
+                            this.set_line_axis_source(axis, &name, cx);
+                        });
+                    }));
                 }
                 menu
             }),

@@ -6,8 +6,8 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, Dimension,
-    DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DType, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
+    Dimension, DimensionSelection, GroupNode, VariableMetadata,
 };
 use data_processing::slice_buffer;
 use format_api::{FormatError, FormatReader, FormatResult};
@@ -116,9 +116,7 @@ impl FormatReader for GribReader {
         }
 
         if messages.is_empty() {
-            return Err(FormatError::Message(
-                "GRIB open failed: no messages".into(),
-            ));
+            return Err(FormatError::Message("GRIB open failed: no messages".into()));
         }
 
         root.attributes.insert(
@@ -128,9 +126,7 @@ impl FormatReader for GribReader {
         if truncated {
             root.attributes.insert(
                 "truncated".into(),
-                AttributeValue::Text(format!(
-                    "only first {MAX_LISTED_MESSAGES} messages listed"
-                )),
+                AttributeValue::Text(format!("only first {MAX_LISTED_MESSAGES} messages listed")),
             );
         }
 
@@ -170,12 +166,7 @@ impl FormatReader for GribReader {
 
             // Sort by forecast time when available, else message order.
             let mut ordered = members;
-            ordered.sort_by_key(|&i| {
-                (
-                    messages[i].forecast.unwrap_or(i64::MAX),
-                    messages[i].index,
-                )
-            });
+            ordered.sort_by_key(|&i| (messages[i].forecast.unwrap_or(i64::MAX), messages[i].index));
             let nt = ordered.len();
             let base = sanitize_var_name(&first.long_name, &first.level_key);
             let name = unique_name(&mut used_names, &base);
@@ -210,7 +201,11 @@ impl FormatReader for GribReader {
             root.dimensions.push(Dimension::new("y", max_y));
             root.dimensions.push(Dimension::new("x", max_x));
         }
-        if root.variables.iter().any(|v| v.dimensions.iter().any(|d| d == "time")) {
+        if root
+            .variables
+            .iter()
+            .any(|v| v.dimensions.iter().any(|d| d == "time"))
+        {
             let tmax = root
                 .variables
                 .iter()
@@ -221,7 +216,7 @@ impl FormatReader for GribReader {
             root.dimensions.insert(0, Dimension::new("time", tmax));
         }
 
-        // Also keep raw msg_NNNN entries for direct indexing when not grouped? 
+        // Also keep raw msg_NNNN entries for direct indexing when not grouped?
         // Grouping already covers singles; skip duplicate msg_ list to avoid UI clutter.
 
         let meta = std::fs::metadata(path).ok();
@@ -235,7 +230,9 @@ impl FormatReader for GribReader {
             source: PathBuf::from(path),
             format: DatasetFormat::Grib,
             size_bytes: meta.as_ref().map(|m| m.len()),
-            modified: meta.and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")),
+            modified: meta
+                .and_then(|m| m.modified().ok())
+                .map(|t| format!("{t:?}")),
             root,
             source_paths: Vec::new(),
             concat_variable: None,
@@ -259,17 +256,12 @@ impl FormatReader for GribReader {
                 .dims
                 .iter()
                 .find(|(n, _)| n == "time")
-                .map(|(_, s)| s.clone());
-            let t_index = match time_sel {
-                Some(data_core::DimSel::Index(i)) => i,
-                Some(data_core::DimSel::Range { start, .. }) => start,
-                Some(data_core::DimSel::All { .. }) | None => 0,
-            };
-            let msg_no = indices
-                .get(t_index)
-                .copied()
-                .ok_or_else(|| FormatError::Message(format!("time index {t_index} out of range")))?
-                as usize;
+                .map(|(_, s)| s);
+            let t_index = time_index(time_sel)?;
+            let msg_no =
+                indices.get(t_index).copied().ok_or_else(|| {
+                    FormatError::Message(format!("time index {t_index} out of range"))
+                })? as usize;
 
             let (_key, submessage) = grib
                 .iter()
@@ -340,11 +332,7 @@ fn decode_message_slice<R: grib::Grib2Read>(
     };
 
     let y_name = if coords.is_some() { "latitude" } else { "y" };
-    let x_name = if coords.is_some() {
-        "longitude"
-    } else {
-        "x"
-    };
+    let x_name = if coords.is_some() { "longitude" } else { "x" };
 
     let coords = coords
         .map(|mut c| {
@@ -375,16 +363,8 @@ fn decode_message_slice<R: grib::Grib2Read>(
     let mut sel = selection.clone();
     sel.dims.retain(|(n, _)| n != "time");
 
-    Ok(slice_buffer(
-        dataset_id,
-        &meta,
-        &shape,
-        &values,
-        None,
-        &coords,
-        &sel,
-    )
-    .map_err(|e| FormatError::Message(e.to_string()))?)
+    slice_buffer(dataset_id, &meta, &shape, &values, None, &coords, &sel)
+        .map_err(|e| FormatError::Message(e.to_string()))
 }
 
 fn level_key_from_meta(meta: &VariableMetadata) -> String {
@@ -440,8 +420,10 @@ fn unique_name(used: &mut HashMap<String, usize>, base: &str) -> String {
 
 fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMetadata) {
     let discipline = sub.indicator().discipline;
-    meta.attributes
-        .insert("discipline".into(), AttributeValue::Int(i64::from(discipline)));
+    meta.attributes.insert(
+        "discipline".into(),
+        AttributeValue::Int(i64::from(discipline)),
+    );
 
     let category = sub.prod_def().parameter_category();
     let parameter = sub.prod_def().parameter_number();
@@ -462,11 +444,14 @@ fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMet
             meta.long_name = Some(desc.clone());
             meta.standard_name = Some(desc);
         } else {
-            let fallback = format!("discipline={discipline}/category={category}/number={parameter}");
+            let fallback =
+                format!("discipline={discipline}/category={category}/number={parameter}");
             meta.long_name = Some(fallback.clone());
             meta.standard_name = Some(fallback);
-            meta.attributes
-                .insert("parameter_name".into(), AttributeValue::Text(looked_up.to_string()));
+            meta.attributes.insert(
+                "parameter_name".into(),
+                AttributeValue::Text(looked_up.to_string()),
+            );
         }
     } else if meta.long_name.is_none() {
         meta.long_name = Some(meta.name.clone());
@@ -504,10 +489,11 @@ fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMet
 }
 
 fn message_shape<R>(sub: &grib::SubMessage<'_, R>) -> Option<(usize, usize)> {
-    if let Ok((ni, nj)) = sub.grid_shape() {
-        if ni > 0 && nj > 0 {
-            return Some((nj, ni));
-        }
+    if let Ok((ni, nj)) = sub.grid_shape()
+        && ni > 0
+        && nj > 0
+    {
+        return Some((nj, ni));
     }
     latlon_shape(sub)
 }
@@ -547,8 +533,8 @@ fn latlon_coordinate_axes<R>(
     for j in 0..ny {
         lats.push(points[j * nx].0);
     }
-    for i in 0..nx {
-        lons.push(points[i].1);
+    for point in &points[..nx] {
+        lons.push(point.1);
     }
 
     Some(vec![
@@ -563,4 +549,41 @@ fn latlon_coordinate_axes<R>(
             units: Some("degrees_east".into()),
         },
     ])
+}
+
+/// Resolve the GRIB time selection to a single message index.
+///
+/// Only `Index` is supported: decoding stacks one message at a time, so an
+/// `All`/`Range` selection cannot be honoured. Returning an explicit error
+/// is deliberate — silently decoding the first message would present a
+/// single field as if it were the requested time series.
+fn time_index(sel: Option<&DimSel>) -> FormatResult<usize> {
+    match sel {
+        Some(DimSel::Index(i)) => Ok(*i),
+        Some(DimSel::All { .. }) | Some(DimSel::Range { .. }) => Err(FormatError::Message(
+            "GRIB time series: reading multiple time steps at once (All/Range) is not \
+             supported yet; select a single time index"
+                .into(),
+        )),
+        // Selections built from variable defaults always carry the time dim;
+        // a missing entry keeps the historical first-step behaviour.
+        None => Ok(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn time_index_accepts_single_index() {
+        assert_eq!(time_index(Some(&DimSel::index(3))).unwrap(), 3);
+        assert_eq!(time_index(None).unwrap(), 0);
+    }
+
+    #[test]
+    fn time_index_rejects_all_and_range() {
+        assert!(time_index(Some(&DimSel::all())).is_err());
+        assert!(time_index(Some(&DimSel::range(0, 4))).is_err());
+    }
 }

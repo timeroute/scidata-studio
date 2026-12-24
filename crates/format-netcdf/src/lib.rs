@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use data_core::{
-    AttributeValue, CoordinateAxis, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
-    Dimension, DimensionSelection, DType, GroupNode, VariableMetadata,
+    AttributeValue, CoordinateAxis, DType, DataArray, Dataset, DatasetFormat, DatasetId, DimSel,
+    Dimension, DimensionSelection, GroupNode, VariableMetadata,
 };
 use data_processing::{array_from_packed_slice, slice_buffer};
 use format_api::{FormatError, FormatReader, FormatResult};
@@ -70,7 +70,9 @@ impl FormatReader for NetcdfReader {
             source: PathBuf::from(path),
             format: DatasetFormat::NetCDF,
             size_bytes: meta.as_ref().map(|m| m.len()),
-            modified: meta.and_then(|m| m.modified().ok()).map(|t| format!("{t:?}")),
+            modified: meta
+                .and_then(|m| m.modified().ok())
+                .map(|t| format!("{t:?}")),
             root,
             source_paths: Vec::new(),
             concat_variable: None,
@@ -106,7 +108,7 @@ impl FormatReader for NetcdfReader {
             .get_values::<f64, _>(extents)
             .map_err(|e| FormatError::Message(e.to_string()))?;
         let coords = load_coordinates(&file, variable);
-        Ok(slice_buffer(
+        slice_buffer(
             dataset.id,
             variable,
             &variable.shape,
@@ -115,7 +117,7 @@ impl FormatReader for NetcdfReader {
             &coords,
             selection,
         )
-        .map_err(|e| FormatError::Message(e.to_string()))?)
+        .map_err(|e| FormatError::Message(e.to_string()))
     }
 }
 
@@ -205,9 +207,10 @@ fn qualified_name(path_prefix: &str, name: &str) -> String {
 fn link_coordinate_dims(node: &mut GroupNode) {
     for dim in &mut node.dimensions {
         let short = dim.name.as_str();
-        let has_coord = node.variables.iter().any(|v| {
-            v.name == short || v.name.rsplit('/').next() == Some(short)
-        });
+        let has_coord = node
+            .variables
+            .iter()
+            .any(|v| v.name == short || v.name.rsplit('/').next() == Some(short));
         if has_coord {
             dim.coordinate_variable = Some(dim.name.clone());
         }
@@ -265,6 +268,7 @@ fn dimsel_to_extent(sel: &DimSel, len: usize) -> Result<netcdf::Extent, FormatEr
     })
 }
 
+#[allow(clippy::single_range_in_vec_init)] // [0..len] is a netcdf Extent, not a Vec
 fn load_coordinates_selected(
     file: &netcdf::File,
     variable: &VariableMetadata,
@@ -281,10 +285,7 @@ fn load_coordinates_selected(
             let full = cvar
                 .get_values::<f64, _>([0..full_len])
                 .unwrap_or_else(|_| (0..full_len).map(|i| i as f64).collect());
-            let values: Vec<f64> = idxs
-                .iter()
-                .filter_map(|&i| full.get(i).copied())
-                .collect();
+            let values: Vec<f64> = idxs.iter().filter_map(|&i| full.get(i).copied()).collect();
             let units = cvar.attribute("units").and_then(|a| {
                 attr_to_value(&a).ok().and_then(|v| match v {
                     AttributeValue::Text(s) => Some(s),
@@ -308,7 +309,11 @@ fn load_coordinates_selected(
 }
 
 fn variable_meta(var: &netcdf::Variable<'_>) -> FormatResult<VariableMetadata> {
-    let dimensions: Vec<String> = var.dimensions().iter().map(|d| d.name().to_string()).collect();
+    let dimensions: Vec<String> = var
+        .dimensions()
+        .iter()
+        .map(|d| d.name().to_string())
+        .collect();
     let shape: Vec<usize> = var.dimensions().iter().map(|d| d.len()).collect();
     let dtype = map_dtype(var.vartype());
     let mut meta = VariableMetadata::new(var.name(), dtype, dimensions, shape);
@@ -352,6 +357,7 @@ fn variable_meta(var: &netcdf::Variable<'_>) -> FormatResult<VariableMetadata> {
     Ok(meta)
 }
 
+#[allow(clippy::single_range_in_vec_init)] // [0..len] is a netcdf Extent, not a Vec
 fn load_coordinates(file: &netcdf::File, variable: &VariableMetadata) -> Vec<CoordinateAxis> {
     let mut coords = Vec::new();
     for name in &variable.dimensions {
@@ -442,7 +448,10 @@ fn map_dtype(vt: NcVariableType) -> DType {
 
 fn attr_to_value(attr: &netcdf::Attribute) -> FormatResult<AttributeValue> {
     use netcdf::AttributeValue as AV;
-    match attr.value().map_err(|e| FormatError::Message(e.to_string()))? {
+    match attr
+        .value()
+        .map_err(|e| FormatError::Message(e.to_string()))?
+    {
         AV::Uchar(v) => Ok(AttributeValue::Int(v as i64)),
         AV::Schar(v) => Ok(AttributeValue::Int(v as i64)),
         AV::Short(v) => Ok(AttributeValue::Int(v as i64)),
@@ -454,15 +463,31 @@ fn attr_to_value(attr: &netcdf::Attribute) -> FormatResult<AttributeValue> {
         AV::Float(v) => Ok(AttributeValue::Float(v as f64)),
         AV::Double(v) => Ok(AttributeValue::Float(v)),
         AV::Str(v) => Ok(AttributeValue::Text(v)),
-        AV::Uchars(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
-        AV::Schars(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
-        AV::Shorts(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
-        AV::Ints(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
-        AV::Ushorts(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
-        AV::Uints(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
+        AV::Uchars(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
+        AV::Schars(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
+        AV::Shorts(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
+        AV::Ints(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
+        AV::Ushorts(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
+        AV::Uints(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
         AV::Longlongs(v) => Ok(AttributeValue::Ints(v)),
-        AV::Ulonglongs(v) => Ok(AttributeValue::Ints(v.into_iter().map(|x| x as i64).collect())),
-        AV::Floats(v) => Ok(AttributeValue::Floats(v.into_iter().map(|x| x as f64).collect())),
+        AV::Ulonglongs(v) => Ok(AttributeValue::Ints(
+            v.into_iter().map(|x| x as i64).collect(),
+        )),
+        AV::Floats(v) => Ok(AttributeValue::Floats(
+            v.into_iter().map(|x| x as f64).collect(),
+        )),
         AV::Doubles(v) => Ok(AttributeValue::Floats(v)),
         AV::Strs(v) => Ok(AttributeValue::Texts(v)),
     }

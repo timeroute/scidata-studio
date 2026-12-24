@@ -21,7 +21,12 @@ pub struct VariableMetadata {
 }
 
 impl VariableMetadata {
-    pub fn new(name: impl Into<String>, dtype: DType, dimensions: Vec<String>, shape: Vec<usize>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        dtype: DType,
+        dimensions: Vec<String>,
+        shape: Vec<usize>,
+    ) -> Self {
         Self {
             name: name.into(),
             long_name: None,
@@ -60,15 +65,15 @@ impl VariableMetadata {
         if !raw.is_finite() {
             return true;
         }
-        if let Some(mv) = self.missing_value {
-            if (raw - mv).abs() < f64::EPSILON {
-                return true;
-            }
+        if let Some(mv) = self.missing_value
+            && (raw - mv).abs() < f64::EPSILON
+        {
+            return true;
         }
-        if let Some(fv) = self.fill_value {
-            if (raw - fv).abs() < f64::EPSILON {
-                return true;
-            }
+        if let Some(fv) = self.fill_value
+            && (raw - fv).abs() < f64::EPSILON
+        {
+            return true;
         }
         false
     }
