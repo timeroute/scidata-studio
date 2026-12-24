@@ -83,14 +83,15 @@ impl HeatmapPlot {
         let plot_w = (plot_x1 - plot_x0).max(1.0);
         let plot_h = (plot_y1 - plot_y0).max(1.0);
 
-        for py in 0..plot_h as i32 {
-            for px in 0..plot_w as i32 {
-                let u = (px as f32 + 0.5) / plot_w;
-                let v = (py as f32 + 0.5) / plot_h;
-                let world_x = x_lo + (x_hi - x_lo) * u as f64;
-                let world_y = y_hi - (y_hi - y_lo) * v as f64; // top = high y in display
-                let i = world_to_index(data, 1, world_x, nx);
-                let j = world_to_index(data, 0, world_y, ny);
+        // The column index depends only on px and the row index only on py,
+        // so resolve each axis once instead of scanning the coordinate axis
+        // for every pixel (plot_w + plot_h lookups, not plot_w * plot_h).
+        let col_indices = axis_pixel_indices(data, 1, nx, plot_w, x_lo, x_hi, false);
+        let row_indices = axis_pixel_indices(data, 0, ny, plot_h, y_lo, y_hi, true);
+        for (py, &j) in row_indices.iter().enumerate() {
+            for (px, &i) in col_indices.iter().enumerate() {
+                let px = px as i32;
+                let py = py as i32;
                 let idx = j * nx + i;
                 let color = if data.mask.is_valid(idx) {
                     cmap.map_value(values[idx], vmin, vmax)
@@ -439,4 +440,100 @@ fn grid_axis(
         return (lo, 1.0);
     }
     (lo, (hi - lo) / (len - 1) as f64)
+}
+
+/// Resolve the data index for every pixel along one plot axis.
+///
+/// `invert` flips the mapping so pixel 0 is the high end (display rows:
+/// top = high y). Uses the exact same world-coordinate math the per-pixel
+/// loop used before, so rendered output is unchanged.
+fn axis_pixel_indices(
+    data: &DataArray,
+    coord_idx: usize,
+    len: usize,
+    plot_len: f32,
+    lo: f64,
+    hi: f64,
+    invert: bool,
+) -> Vec<usize> {
+    (0..plot_len as i32)
+        .map(|p| {
+            let t = (p as f32 + 0.5) / plot_len;
+            let world = if invert {
+                hi - (hi - lo) * t as f64
+            } else {
+                lo + (hi - lo) * t as f64
+            };
+            world_to_index(data, coord_idx, world, len)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use data_core::{CoordinateAxis, DType, DataMask, DatasetId};
+
+    fn grid(ny: usize, nx: usize, y_coords: Vec<f64>, x_coords: Vec<f64>) -> DataArray {
+        DataArray {
+            dataset_id: DatasetId::new(),
+            variable: "field".into(),
+            dtype: DType::F64,
+            shape: vec![ny, nx],
+            values: vec![0.0; ny * nx],
+            mask: DataMask::all_valid(ny * nx),
+            coordinates: vec![
+                CoordinateAxis {
+                    name: "y".into(),
+                    values: y_coords,
+                    units: None,
+                },
+                CoordinateAxis {
+                    name: "x".into(),
+                    values: x_coords,
+                    units: None,
+                },
+            ],
+            units: None,
+            long_name: None,
+        }
+    }
+
+    /// The precomputed per-axis indices must match the old per-pixel
+    /// world_to_index calls exactly, including non-uniform axes.
+    #[test]
+    fn axis_pixel_indices_match_per_pixel_lookup() {
+        let y_coords = vec![-30.0, -10.0, 0.0, 5.0, 40.0];
+        let x_coords = vec![100.0, 101.0, 103.0, 110.0, 130.0, 131.0];
+        let data = grid(5, 6, y_coords, x_coords);
+        let (plot_w, plot_h) = (37.0f32, 23.0f32);
+        let (x_lo, x_hi, y_lo, y_hi) = (99.0, 132.0, -32.0, 42.0);
+
+        let cols = axis_pixel_indices(&data, 1, 6, plot_w, x_lo, x_hi, false);
+        assert_eq!(cols.len(), plot_w as usize);
+        for (px, &i) in cols.iter().enumerate() {
+            let u = (px as f32 + 0.5) / plot_w;
+            let world_x = x_lo + (x_hi - x_lo) * u as f64;
+            assert_eq!(i, world_to_index(&data, 1, world_x, 6), "px={px}");
+        }
+
+        let rows = axis_pixel_indices(&data, 0, 5, plot_h, y_lo, y_hi, true);
+        assert_eq!(rows.len(), plot_h as usize);
+        for (py, &j) in rows.iter().enumerate() {
+            let v = (py as f32 + 0.5) / plot_h;
+            let world_y = y_hi - (y_hi - y_lo) * v as f64;
+            assert_eq!(j, world_to_index(&data, 0, world_y, 5), "py={py}");
+        }
+        // Top row is the high-y end, bottom row the low-y end.
+        assert_eq!(rows[0], 4);
+        assert_eq!(*rows.last().unwrap(), 0);
+    }
+
+    #[test]
+    fn axis_pixel_indices_without_coordinates() {
+        let mut data = grid(4, 4, vec![], vec![]);
+        data.coordinates.clear();
+        let cols = axis_pixel_indices(&data, 1, 4, 8.0, 0.0, 3.0, false);
+        assert_eq!(cols, vec![0, 1, 1, 1, 2, 2, 2, 3]);
+    }
 }
