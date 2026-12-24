@@ -259,20 +259,20 @@ fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
 }
 
 fn world_to_index(data: &DataArray, coord_idx: usize, world: f64, fallback_len: usize) -> usize {
-    if let Some(c) = data.coordinates.get(coord_idx) {
-        if c.values.len() >= 2 {
-            // Nearest sample along the axis (handles non-uniform lightly).
-            let mut best = 0usize;
-            let mut best_d = f64::INFINITY;
-            for (i, &v) in c.values.iter().enumerate() {
-                let d = (v - world).abs();
-                if d < best_d {
-                    best_d = d;
-                    best = i;
-                }
+    if let Some(c) = data.coordinates.get(coord_idx)
+        && c.values.len() >= 2
+    {
+        // Nearest sample along the axis (handles non-uniform lightly).
+        let mut best = 0usize;
+        let mut best_d = f64::INFINITY;
+        for (i, &v) in c.values.iter().enumerate() {
+            let d = (v - world).abs();
+            if d < best_d {
+                best_d = d;
+                best = i;
             }
-            return best.min(fallback_len.saturating_sub(1));
         }
+        return best.min(fallback_len.saturating_sub(1));
     }
     let (lo, hi) = axis_extent(data, coord_idx).unwrap_or((0.0, (fallback_len - 1) as f64));
     let span = (hi - lo).abs().max(f64::EPSILON);
@@ -280,6 +280,7 @@ fn world_to_index(data: &DataArray, coord_idx: usize, world: f64, fallback_len: 
     ((t * (fallback_len - 1) as f64).round() as usize).min(fallback_len - 1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_contours(
     fb: &mut Framebuffer,
     data: &DataArray,
@@ -426,12 +427,13 @@ fn densify_screen(points: &[(f32, f32)], step_px: f32) -> Vec<(f32, f32)> {
 }
 
 fn grid_axis(data: &DataArray, coord_idx: usize, len: usize, lo: f64, hi: f64) -> (f64, f64) {
-    if let Some(c) = data.coordinates.get(coord_idx) {
-        if c.values.len() == len && len >= 2 {
-            let a = c.values[0];
-            let b = c.values[len - 1];
-            return (a, (b - a) / (len - 1) as f64);
-        }
+    if let Some(c) = data.coordinates.get(coord_idx)
+        && c.values.len() == len
+        && len >= 2
+    {
+        let a = c.values[0];
+        let b = c.values[len - 1];
+        return (a, (b - a) / (len - 1) as f64);
     }
     if len <= 1 {
         return (lo, 1.0);

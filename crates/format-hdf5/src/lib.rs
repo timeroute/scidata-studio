@@ -95,10 +95,10 @@ impl FormatReader for Hdf5Reader {
         let values = arr.into_iter().collect::<Vec<_>>();
         let coords = full_coords_from_file(&file, variable, &shape);
 
-        Ok(slice_buffer(
+        slice_buffer(
             dataset.id, variable, &shape, &values, None, &coords, selection,
         )
-        .map_err(|e| FormatError::Message(e.to_string()))?)
+        .map_err(|e| FormatError::Message(e.to_string()))
     }
 }
 
@@ -219,11 +219,7 @@ fn try_load_coord_axis(
     })
 }
 
-fn resolve_dataset<'a>(
-    file: &'a hdf5::File,
-    owner_path: &str,
-    name: &str,
-) -> Option<hdf5::Dataset> {
+fn resolve_dataset(file: &hdf5::File, owner_path: &str, name: &str) -> Option<hdf5::Dataset> {
     if let Ok(ds) = file.dataset(name) {
         return Some(ds);
     }
@@ -281,49 +277,49 @@ fn walk_group(group: &hdf5::Group, node: &mut GroupNode, path_prefix: &str) -> F
                     if an == "DIMENSION_LIST" || an == "DIMENSION_LABELS" {
                         continue;
                     }
-                    if let Ok(attr) = ds.attr(&an) {
-                        if let Ok(v) = read_attr(&attr) {
-                            match an.as_str() {
-                                "long_name" | "standard_name" => {
-                                    if let AttributeValue::Text(s) = &v {
-                                        if an == "long_name" {
-                                            meta.long_name = Some(s.clone());
-                                        } else {
-                                            meta.standard_name = Some(s.clone());
-                                        }
-                                    }
-                                    meta.attributes.insert(an, v);
-                                }
-                                "units" => {
-                                    if let AttributeValue::Text(s) = &v {
-                                        meta.units = Some(s.clone());
-                                    }
-                                    meta.attributes.insert(an, v);
-                                }
-                                "_FillValue" | "missing_value" => {
-                                    if let AttributeValue::Float(f) = v {
-                                        meta.fill_value = Some(f);
-                                    } else if let AttributeValue::Int(i) = v {
-                                        meta.fill_value = Some(i as f64);
+                    if let Ok(attr) = ds.attr(&an)
+                        && let Ok(v) = read_attr(&attr)
+                    {
+                        match an.as_str() {
+                            "long_name" | "standard_name" => {
+                                if let AttributeValue::Text(s) = &v {
+                                    if an == "long_name" {
+                                        meta.long_name = Some(s.clone());
+                                    } else {
+                                        meta.standard_name = Some(s.clone());
                                     }
                                 }
-                                "scale_factor" => {
-                                    if let AttributeValue::Float(f) = v {
-                                        meta.scale_factor = Some(f);
-                                    } else if let AttributeValue::Int(i) = v {
-                                        meta.scale_factor = Some(i as f64);
-                                    }
+                                meta.attributes.insert(an, v);
+                            }
+                            "units" => {
+                                if let AttributeValue::Text(s) = &v {
+                                    meta.units = Some(s.clone());
                                 }
-                                "add_offset" => {
-                                    if let AttributeValue::Float(f) = v {
-                                        meta.add_offset = Some(f);
-                                    } else if let AttributeValue::Int(i) = v {
-                                        meta.add_offset = Some(i as f64);
-                                    }
+                                meta.attributes.insert(an, v);
+                            }
+                            "_FillValue" | "missing_value" => {
+                                if let AttributeValue::Float(f) = v {
+                                    meta.fill_value = Some(f);
+                                } else if let AttributeValue::Int(i) = v {
+                                    meta.fill_value = Some(i as f64);
                                 }
-                                _ => {
-                                    meta.attributes.insert(an, v);
+                            }
+                            "scale_factor" => {
+                                if let AttributeValue::Float(f) = v {
+                                    meta.scale_factor = Some(f);
+                                } else if let AttributeValue::Int(i) = v {
+                                    meta.scale_factor = Some(i as f64);
                                 }
+                            }
+                            "add_offset" => {
+                                if let AttributeValue::Float(f) = v {
+                                    meta.add_offset = Some(f);
+                                } else if let AttributeValue::Int(i) = v {
+                                    meta.add_offset = Some(i as f64);
+                                }
+                            }
+                            _ => {
+                                meta.attributes.insert(an, v);
                             }
                         }
                     }
@@ -357,12 +353,12 @@ fn resolve_dim_names(ds: &hdf5::Dataset, shape: &[usize]) -> Vec<String> {
         }
     }
 
-    if names.iter().any(|n| n.is_none()) {
-        if let Some(list_names) = read_dimension_list_names(ds, nd) {
-            for (i, n) in list_names.into_iter().enumerate().take(nd) {
-                if names[i].is_none() && !n.is_empty() {
-                    names[i] = Some(n);
-                }
+    if names.iter().any(|n| n.is_none())
+        && let Some(list_names) = read_dimension_list_names(ds, nd)
+    {
+        for (i, n) in list_names.into_iter().enumerate().take(nd) {
+            if names[i].is_none() && !n.is_empty() {
+                names[i] = Some(n);
             }
         }
     }
@@ -377,21 +373,21 @@ fn resolve_dim_names(ds: &hdf5::Dataset, shape: &[usize]) -> Vec<String> {
 fn read_dimension_labels(ds: &hdf5::Dataset, nd: usize) -> Option<Vec<String>> {
     let attr = ds.attr("DIMENSION_LABELS").ok()?;
 
-    if let Ok(arr) = attr.read_1d::<VarLenUnicode>() {
-        if arr.len() == nd {
-            return Some(arr.iter().map(|s| s.to_string()).collect());
-        }
+    if let Ok(arr) = attr.read_1d::<VarLenUnicode>()
+        && arr.len() == nd
+    {
+        return Some(arr.iter().map(|s| s.to_string()).collect());
     }
-    if let Ok(arr) = attr.read_1d::<VarLenAscii>() {
-        if arr.len() == nd {
-            return Some(arr.iter().map(|s| s.to_string()).collect());
-        }
+    if let Ok(arr) = attr.read_1d::<VarLenAscii>()
+        && arr.len() == nd
+    {
+        return Some(arr.iter().map(|s| s.to_string()).collect());
     }
     // Scalar string fallback (rare).
-    if nd == 1 {
-        if let Some(s) = attr_as_text(&attr) {
-            return Some(vec![s]);
-        }
+    if nd == 1
+        && let Some(s) = attr_as_text(&attr)
+    {
+        return Some(vec![s]);
     }
     None
 }

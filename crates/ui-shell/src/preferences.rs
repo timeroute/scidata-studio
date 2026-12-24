@@ -61,10 +61,10 @@ fn resolve_config_dir(
     home: Option<std::ffi::OsString>,
     userprofile: Option<std::ffi::OsString>,
 ) -> Option<PathBuf> {
-    if let Some(xdg) = xdg_config_home {
-        if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("scidata-studio"));
-        }
+    if let Some(xdg) = xdg_config_home
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("scidata-studio"));
     }
     let home = home.filter(|h| !h.is_empty()).or(userprofile)?;
     if home.is_empty() {

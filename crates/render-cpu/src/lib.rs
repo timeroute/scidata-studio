@@ -21,9 +21,7 @@ impl PlotRenderer for CpuRenderer {
     }
 
     fn clear(&mut self, color: Rgba) {
-        for p in &mut self.fb.pixels {
-            *p = color;
-        }
+        self.fb.pixels.fill(color);
     }
 
     fn framebuffer(&self) -> &Framebuffer {

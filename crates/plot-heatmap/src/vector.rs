@@ -8,6 +8,7 @@ use render_api::{Framebuffer, Rgba};
 ///
 /// `stride` of `0` (or when callers want auto) picks a step so there are
 /// roughly 20–40 arrows along the longer grid axis.
+#[allow(clippy::too_many_arguments)]
 pub fn render_vector_overlay(
     fb: &mut Framebuffer,
     u: &DataArray,
@@ -152,7 +153,7 @@ fn auto_stride(nx: usize, ny: usize) -> usize {
     let longer = nx.max(ny).max(1);
     // Target ~28 arrows along the longer axis.
     let target = 28usize;
-    ((longer + target - 1) / target).clamp(1, longer)
+    longer.div_ceil(target).clamp(1, longer)
 }
 
 fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
@@ -162,6 +163,7 @@ fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
     Some((lo, hi))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cell_world(
     u: &DataArray,
     v: &DataArray,

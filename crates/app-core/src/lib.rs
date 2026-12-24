@@ -658,10 +658,10 @@ impl AppSession {
         // Seed axis units from a first slice when available.
         if let Ok(array) = self.load_plot_array(&doc) {
             sync_axes_from_array(&mut doc, &array);
-            if let Some(u) = array.units.clone() {
-                if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
-                    doc.y_axis = doc.y_axis.clone().with_units(u);
-                }
+            if let Some(u) = array.units.clone()
+                && matches!(kind, PlotKind::Line | PlotKind::Scatter)
+            {
+                doc.y_axis = doc.y_axis.clone().with_units(u);
             }
         }
         self.plots.push(doc);
@@ -754,11 +754,11 @@ impl AppSession {
             let mut sel = selection.clone();
             apply_display_limit(&mut sel, meta, MAX_DISPLAY_CELLS);
             sel.set_index(time_name, t);
-            if let Ok(arr) = open.reader.read_slice(&open.dataset, meta, &sel) {
-                if let Some((lo, hi)) = arr.finite_minmax() {
-                    gmin = gmin.min(lo);
-                    gmax = gmax.max(hi);
-                }
+            if let Ok(arr) = open.reader.read_slice(&open.dataset, meta, &sel)
+                && let Some((lo, hi)) = arr.finite_minmax()
+            {
+                gmin = gmin.min(lo);
+                gmax = gmax.max(hi);
             }
         }
         if gmin.is_finite() && gmax.is_finite() {
@@ -847,10 +847,10 @@ impl AppSession {
             }
             if let Ok(array) = self.load_plot_array(&next) {
                 sync_axes_from_array(&mut next, &array);
-                if matches!(kind, PlotKind::Line | PlotKind::Scatter) {
-                    if let Some(u) = array.units.clone() {
-                        next.y_axis = next.y_axis.clone().with_units(u);
-                    }
+                if matches!(kind, PlotKind::Line | PlotKind::Scatter)
+                    && let Some(u) = array.units.clone()
+                {
+                    next.y_axis = next.y_axis.clone().with_units(u);
                 }
             }
         }

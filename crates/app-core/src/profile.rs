@@ -84,17 +84,17 @@ pub fn aligned_selection(
     free_dim: Option<&str>,
 ) -> DimensionSelection {
     let mut selection = DimensionSelection::new(dataset_id, meta.name.clone());
-    for (name, &len) in meta.dimensions.iter().zip(meta.shape.iter()) {
+    for (name, &_len) in meta.dimensions.iter().zip(meta.shape.iter()) {
         let sel = if free_dim == Some(name.as_str()) {
             DimSel::all()
         } else if let Some((_, plot_sel)) = plot.selection.dims.iter().find(|(n, _)| n == name) {
             if plot_sel.reduces() {
                 plot_sel.clone()
             } else {
-                DimSel::index(0.min(len.saturating_sub(1)))
+                DimSel::index(0)
             }
         } else {
-            DimSel::index(0.min(len.saturating_sub(1)))
+            DimSel::index(0)
         };
         selection.dims.push((name.clone(), sel));
     }

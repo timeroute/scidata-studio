@@ -101,7 +101,7 @@ impl FormatReader for DemoReader {
             .vars
             .get(&variable.name)
             .ok_or_else(|| FormatError::Message(format!("unknown variable {}", variable.name)))?;
-        Ok(slice_buffer(
+        slice_buffer(
             dataset.id,
             &stored.meta,
             &stored.meta.shape,
@@ -110,7 +110,7 @@ impl FormatReader for DemoReader {
             &stored.coords,
             selection,
         )
-        .map_err(|e| FormatError::Message(e.to_string()))?)
+        .map_err(|e| FormatError::Message(e.to_string()))
     }
 }
 

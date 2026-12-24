@@ -363,10 +363,8 @@ fn decode_message_slice<R: grib::Grib2Read>(
     let mut sel = selection.clone();
     sel.dims.retain(|(n, _)| n != "time");
 
-    Ok(
-        slice_buffer(dataset_id, &meta, &shape, &values, None, &coords, &sel)
-            .map_err(|e| FormatError::Message(e.to_string()))?,
-    )
+    slice_buffer(dataset_id, &meta, &shape, &values, None, &coords, &sel)
+        .map_err(|e| FormatError::Message(e.to_string()))
 }
 
 fn level_key_from_meta(meta: &VariableMetadata) -> String {
@@ -491,10 +489,11 @@ fn enrich_grib_metadata<R>(sub: &grib::SubMessage<'_, R>, meta: &mut VariableMet
 }
 
 fn message_shape<R>(sub: &grib::SubMessage<'_, R>) -> Option<(usize, usize)> {
-    if let Ok((ni, nj)) = sub.grid_shape() {
-        if ni > 0 && nj > 0 {
-            return Some((nj, ni));
-        }
+    if let Ok((ni, nj)) = sub.grid_shape()
+        && ni > 0
+        && nj > 0
+    {
+        return Some((nj, ni));
     }
     latlon_shape(sub)
 }
@@ -534,8 +533,8 @@ fn latlon_coordinate_axes<R>(
     for j in 0..ny {
         lats.push(points[j * nx].0);
     }
-    for i in 0..nx {
-        lons.push(points[i].1);
+    for point in &points[..nx] {
+        lons.push(point.1);
     }
 
     Some(vec![

@@ -133,7 +133,7 @@ impl DimensionSelection {
 
     pub fn from_variable_defaults(dataset_id: impl Into<String>, meta: &VariableMetadata) -> Self {
         let mut sel = Self::new(dataset_id, meta.name.clone());
-        for (i, (name, &len)) in meta.dimensions.iter().zip(meta.shape.iter()).enumerate() {
+        for (i, (name, &_len)) in meta.dimensions.iter().zip(meta.shape.iter()).enumerate() {
             // Heuristic: fix leading time-like dims to 0, keep spatial axes.
             let lower = name.to_ascii_lowercase();
             let is_time = lower.contains("time") || lower == "t";
@@ -142,10 +142,10 @@ impl DimensionSelection {
                 || lower.contains("height")
                 || lower.contains("pressure")
                 || lower == "z";
-            let sel_dim = if (is_time || is_vertical) && meta.rank() > 2 {
-                DimSel::index(0.min(len.saturating_sub(1)))
-            } else if meta.rank() > 2 && i < meta.rank().saturating_sub(2) {
-                DimSel::index(0.min(len.saturating_sub(1)))
+            let sel_dim = if meta.rank() > 2
+                && (is_time || is_vertical || i < meta.rank().saturating_sub(2))
+            {
+                DimSel::index(0)
             } else {
                 DimSel::all()
             };

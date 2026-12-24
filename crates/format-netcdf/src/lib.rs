@@ -108,7 +108,7 @@ impl FormatReader for NetcdfReader {
             .get_values::<f64, _>(extents)
             .map_err(|e| FormatError::Message(e.to_string()))?;
         let coords = load_coordinates(&file, variable);
-        Ok(slice_buffer(
+        slice_buffer(
             dataset.id,
             variable,
             &variable.shape,
@@ -117,7 +117,7 @@ impl FormatReader for NetcdfReader {
             &coords,
             selection,
         )
-        .map_err(|e| FormatError::Message(e.to_string()))?)
+        .map_err(|e| FormatError::Message(e.to_string()))
     }
 }
 
@@ -268,6 +268,7 @@ fn dimsel_to_extent(sel: &DimSel, len: usize) -> Result<netcdf::Extent, FormatEr
     })
 }
 
+#[allow(clippy::single_range_in_vec_init)] // [0..len] is a netcdf Extent, not a Vec
 fn load_coordinates_selected(
     file: &netcdf::File,
     variable: &VariableMetadata,
@@ -356,6 +357,7 @@ fn variable_meta(var: &netcdf::Variable<'_>) -> FormatResult<VariableMetadata> {
     Ok(meta)
 }
 
+#[allow(clippy::single_range_in_vec_init)] // [0..len] is a netcdf Extent, not a Vec
 fn load_coordinates(file: &netcdf::File, variable: &VariableMetadata) -> Vec<CoordinateAxis> {
     let mut coords = Vec::new();
     for name in &variable.dimensions {

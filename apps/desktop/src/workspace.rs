@@ -1467,11 +1467,9 @@ impl StudioApp {
             || (matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour) && array.rank() < 2);
         let collapsed_heatmap =
             matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour) && array.rank() < 2;
-        if seed_view {
-            if self.interaction.view.is_none() || collapsed_heatmap {
-                self.interaction.view = None;
-                self.seed_view_from_axes(plot, &array);
-            }
+        if seed_view && (self.interaction.view.is_none() || collapsed_heatmap) {
+            self.interaction.view = None;
+            self.seed_view_from_axes(plot, &array);
         }
         let (w, h) = self.plot_size;
         let view = if seed_view {

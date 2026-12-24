@@ -369,15 +369,14 @@ fn lon_to_axis(lon: f32, x_lo: f64, x_hi: f64) -> f32 {
     let mut lon = lon as f64;
     let xmin = x_lo.min(x_hi);
     let xmax = x_lo.max(x_hi);
-    if xmin >= -5.0 && xmax > 180.0 {
-        if lon < 0.0 {
-            lon += 360.0;
-        }
+    if xmin >= -5.0 && xmax > 180.0 && lon < 0.0 {
+        lon += 360.0;
     }
     lon as f32
 }
 
 /// Draw coastline basemap when axes look geographic.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_coastlines(
     fb: &mut Framebuffer,
     x_lo: f64,

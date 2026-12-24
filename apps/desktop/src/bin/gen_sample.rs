@@ -19,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         write_netcdf(&out)?;
         println!("wrote {}", out.display());
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(not(feature = "gen-netcdf"))]

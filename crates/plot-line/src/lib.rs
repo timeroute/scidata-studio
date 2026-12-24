@@ -274,10 +274,10 @@ fn x_values(doc: &PlotDocument, data: &DataArray, len: usize) -> Vec<f64> {
         .or(doc.x_dim.as_ref())
         .and_then(|name| data.coordinates.iter().find(|c| &c.name == name))
         .or_else(|| data.coordinates.first());
-    if let Some(c) = coord {
-        if c.values.len() == len {
-            return c.values.clone();
-        }
+    if let Some(c) = coord
+        && c.values.len() == len
+    {
+        return c.values.clone();
     }
     (0..len).map(|i| i as f64).collect()
 }

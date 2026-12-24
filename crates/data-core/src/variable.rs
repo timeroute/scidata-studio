@@ -65,15 +65,15 @@ impl VariableMetadata {
         if !raw.is_finite() {
             return true;
         }
-        if let Some(mv) = self.missing_value {
-            if (raw - mv).abs() < f64::EPSILON {
-                return true;
-            }
+        if let Some(mv) = self.missing_value
+            && (raw - mv).abs() < f64::EPSILON
+        {
+            return true;
         }
-        if let Some(fv) = self.fill_value {
-            if (raw - fv).abs() < f64::EPSILON {
-                return true;
-            }
+        if let Some(fv) = self.fill_value
+            && (raw - fv).abs() < f64::EPSILON
+        {
+            return true;
         }
         false
     }
