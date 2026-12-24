@@ -1630,6 +1630,15 @@ impl StudioApp {
                 self.sync_plot_chrome(&mut plot, cx);
                 match self.render_plot_framebuffer(&mut plot, false) {
                     Ok((img, _)) => {
+                        // Write the resolved colour scale back like the left
+                        // plot does, or every rebuild_compare (including
+                        // time stepping) re-estimates it from scratch.
+                        if let Some(active) = self.session.active_plot_mut() {
+                            active.x_axis = plot.x_axis.clone();
+                            active.y_axis = plot.y_axis.clone();
+                            active.vmin = plot.vmin;
+                            active.vmax = plot.vmax;
+                        }
                         self.plot_image_right = Some(img);
                     }
                     Err(err) => {
