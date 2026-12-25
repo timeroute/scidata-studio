@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-25
+
+Workbench readability, plot correctness, and data-path fixes since 0.1.1.
+
 ### Changed
 
 - Data-tab variable cards show compact metadata and omit empty Fill, Scale, and Offset
@@ -16,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - File sidebar and plot inspector widths can be dragged
 - Compare pickers name the left and right plots; welcome steps read as one quiet line
 - Removing a sidebar file is labeled Remove from list, distinct from Close
+- Heatmap rendering looks up each axis once per pixel row and column
 
 ### Fixed
 
@@ -30,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - At the minimum window size, the plot caption stays above the status bar and the inspector scrolls
 - The status bar shows the error in place of Ready
 - Secondary text uses the theme foreground so dark-theme labels stay readable
+- Opening a real file no longer substitutes synthetic demo data
+- GRIB and concatenated All/Range time selections report an error when the full series cannot be read
+- Concatenated datasets use concat_time so a native time dimension stays readable
+- Preferences and sidebar connection history share one config directory
+- Compare writes the right-hand color scale back to the session
 
 ## [0.1.1] - 2026-12-23
 
