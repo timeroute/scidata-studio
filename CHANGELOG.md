@@ -21,6 +21,7 @@ Workbench readability, plot correctness, and data-path fixes since 0.1.1.
 - Compare pickers name the left and right plots; welcome steps read as one quiet line
 - Removing a sidebar file is labeled Remove from list, distinct from Close
 - Heatmap rendering looks up each axis once per pixel row and column
+- Application icon is a circle with a transparent background
 
 ### Fixed
 
