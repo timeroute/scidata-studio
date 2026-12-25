@@ -1,0 +1,98 @@
+name: Retry unacquired CI jobs
+
+# Hosted macOS ARM runners currently assign a machine that never comes online,
+# then cancel the job after ~15 minutes with empty steps. Re-run only those
+# jobs; leave real compile/test failures alone.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    name: retry-unacquired-jobs
+    if: >
+      github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Re-run jobs that never acquired a hosted runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          echo "CI run ${RUN_ID} attempt ${ATTEMPT} conclusion=${CONCLUSION}"
+
+          latest_id="$(
+            gh api --method GET \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=${HEAD_BRANCH}&per_page=1" \
+              --jq '.workflow_runs[0].id // empty'
+          )"
+          if [[ -n "${latest_id}" && "${latest_id}" != "${RUN_ID}" ]]; then
+            echo "Skipping retry: newer CI run ${latest_id} exists for ${HEAD_BRANCH}"
+            exit 0
+          fi
+
+          jobs_json="$(
+            gh api --method GET \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/jobs?filter=latest&per_page=100"
+          )"
+
+          started_failures="$(
+            echo "${jobs_json}" | jq '[
+              .jobs[]
+              | select(.conclusion == "failure" or .conclusion == "timed_out")
+              | select((.steps | length) > 0)
+            ] | length'
+          )"
+          if [[ "${started_failures}" -gt 0 ]]; then
+            echo "A job failed after starting; not auto-retrying"
+            exit 0
+          fi
+
+          mapfile -t stuck_ids < <(
+            echo "${jobs_json}" | jq -r '
+              .jobs[]
+              | select(.conclusion == "cancelled" or .conclusion == "failure" or .conclusion == "timed_out")
+              | select((.steps | length) == 0)
+              | select((.runner_name // "") == "")
+              | .id
+            '
+          )
+
+          if [[ ${#stuck_ids[@]} -eq 0 || -z "${stuck_ids[0]:-}" ]]; then
+            echo "No unacquired jobs; leaving the run as-is"
+            exit 0
+          fi
+
+          echo "Re-running unacquired jobs: ${stuck_ids[*]}"
+          rerun_ok=0
+          for job_id in "${stuck_ids[@]}"; do
+            if gh api --method POST \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/actions/jobs/${job_id}/rerun"; then
+              rerun_ok=1
+            else
+              echo "Job-level rerun failed for ${job_id}"
+            fi
+          done
+
+          if [[ "${rerun_ok}" -eq 0 ]]; then
+            echo "Falling back to re-running failed jobs for run ${RUN_ID}"
+            gh api --method POST \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/rerun-failed-jobs" \
+              || gh run rerun "${RUN_ID}" --repo "${GITHUB_REPOSITORY}"
+          fi
