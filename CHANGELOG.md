@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Data-tab variable cards show compact metadata and omit empty Fill, Scale, and Offset
+- Sidebar file details sit in one readable row per field, and the expanded file follows the active data tab
+- File sidebar and plot inspector widths can be dragged
+- Compare pickers name the left and right plots; welcome steps read as one quiet line
+- Removing a sidebar file is labeled Remove from list, distinct from Close
+
+### Fixed
+
+- File modification times display as a calendar date and clock time
+- Heatmaps on grid indexes no longer draw stray coastline strokes, and axis ticks are labeled
+- Color-scale captions name the range held across times when stats describe the current slice
+- A coordinate plotted on its own axis defaults to Index on X instead of a diagonal
+- Plots without a time dimension hide the time stepper and Play
+- Compare draws each pane on its own axis range
+- Heatmap axis and colorbar ticks stay inside the plotted range
+- Line-plot ticks stay inside the frame
+- At the minimum window size, the plot caption stays above the status bar and the inspector scrolls
+- The status bar shows the error in place of Ready
+- Secondary text uses the theme foreground so dark-theme labels stay readable
+
 ## [0.1.1] - 2026-12-23
 
 Workbench refresh after the first public release.

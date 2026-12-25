@@ -98,6 +98,9 @@ impl LinePlot {
         let yticks = build_ticks(ymin, ymax, plot_y1, plot_y0, 6);
         if doc.style.grid {
             for t in &xticks {
+                if !tick_inside(t.value, t.position, xmin, xmax, plot_x0, plot_x1) {
+                    continue;
+                }
                 fb.line(
                     t.position as i32,
                     plot_y0 as i32,
@@ -107,6 +110,9 @@ impl LinePlot {
                 );
             }
             for t in &yticks {
+                if !tick_inside(t.value, t.position, ymin, ymax, plot_y0, plot_y1) {
+                    continue;
+                }
                 fb.line(
                     plot_x0 as i32,
                     t.position as i32,
@@ -117,11 +123,17 @@ impl LinePlot {
             }
         }
         for t in &xticks {
+            if !tick_inside(t.value, t.position, xmin, xmax, plot_x0, plot_x1) {
+                continue;
+            }
             let label_w = digits::text_width(&t.label);
             let x = (t.position as i32 - label_w / 2).max(0);
             digits::draw_text_5x7(fb, x, plot_y1 as i32 + 6, &t.label, ink);
         }
         for t in &yticks {
+            if !tick_inside(t.value, t.position, ymin, ymax, plot_y0, plot_y1) {
+                continue;
+            }
             let label_w = digits::text_width(&t.label);
             let x = (plot_x0 as i32 - label_w - 4).max(0);
             digits::draw_text_5x7(fb, x, t.position as i32 - 3, &t.label, ink);
@@ -241,6 +253,15 @@ impl LinePlot {
             value,
         })
     }
+}
+
+fn tick_inside(value: f64, position: f32, a: f64, b: f64, pixel0: f32, pixel1: f32) -> bool {
+    let lo = a.min(b);
+    let hi = a.max(b);
+    let pad = (hi - lo).abs() * 1e-6 + 1e-9;
+    let pix_lo = pixel0.min(pixel1);
+    let pix_hi = pixel0.max(pixel1);
+    value >= lo - pad && value <= hi + pad && position >= pix_lo - 0.5 && position <= pix_hi + 0.5
 }
 
 fn luma(color: Rgba) -> u32 {
