@@ -36,11 +36,12 @@ jobs:
           echo "CI run ${RUN_ID} attempt ${ATTEMPT} conclusion=${CONCLUSION}"
 
           encoded_branch="$(jq -nr --arg branch "${HEAD_BRANCH}" '$branch|@uri')"
+          # gh api --jq accepts only the query string. Pass --arg through jq itself.
           latest_id="$(
             gh api --method GET \
               -H "Accept: application/vnd.github+json" \
               "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=${encoded_branch}&event=${EVENT}&per_page=30" \
-              --jq --arg repo "${HEAD_REPO}" --arg branch "${HEAD_BRANCH}" --arg event "${EVENT}" '
+            | jq -r --arg repo "${HEAD_REPO}" --arg branch "${HEAD_BRANCH}" --arg event "${EVENT}" '
                 [
                   .workflow_runs[]
                   | select(.head_branch == $branch)
