@@ -20,6 +20,7 @@ use gpui_kit::component::{
     label::Label,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     radio::{Radio, RadioGroup},
+    resizable::{h_resizable, resizable_panel},
     status_bar::StatusBar,
     tab::{Tab, TabBar},
     tag::Tag,
@@ -121,6 +122,7 @@ struct PlotPaneModel<'a> {
     plot_titles: &'a [(String, String)],
     error: SharedString,
     time_index: usize,
+    time_len: usize,
 }
 
 struct InspectorModel<'a> {
@@ -756,6 +758,7 @@ impl StudioApp {
         if let Some(d) = self.session.dataset(id) {
             self.selected_connection_path = Some(d.source.clone());
         }
+        self.expanded_datasets.clear();
         self.expanded_datasets.insert(id);
         self.selected_variable = self
             .session
@@ -846,6 +849,7 @@ impl StudioApp {
         if self.compare.right_plot_id.is_none() {
             self.compare.right_plot_id = ids.get(1).cloned().or_else(|| ids.first().cloned());
         }
+        self.interaction.view = None;
         self.rebuild_compare(cx);
     }
 
@@ -904,7 +908,7 @@ impl StudioApp {
                         .child(
                             Label::new(t("settings.language", locale))
                                 .text_sm()
-                                .text_color(cx.theme().muted_foreground),
+                                .text_color(cx.theme().foreground),
                         )
                         .child(
                             RadioGroup::horizontal("settings-language")
@@ -926,7 +930,7 @@ impl StudioApp {
                         .child(
                             Label::new(t("settings.theme", locale))
                                 .text_sm()
-                                .text_color(cx.theme().muted_foreground),
+                                .text_color(cx.theme().foreground),
                         )
                         .child(
                             RadioGroup::horizontal("settings-theme")
@@ -1012,8 +1016,14 @@ impl StudioApp {
                     if let Some(p) = self.session.active_plot()
                         && let Ok(u) = Uuid::parse_str(&p.dataset_id)
                     {
-                        self.selected_dataset = Some(DatasetId(u));
+                        let id = DatasetId(u);
+                        self.selected_dataset = Some(id);
                         self.selected_variable = Some(p.variable.clone());
+                        if let Some(d) = self.session.dataset(id) {
+                            self.selected_connection_path = Some(d.source.clone());
+                        }
+                        self.expanded_datasets.clear();
+                        self.expanded_datasets.insert(id);
                     }
                     self.interaction.view = None;
                     self.rebuild_plot(cx);
@@ -1022,6 +1032,8 @@ impl StudioApp {
                 }
             }
             ContentTab::Compare => {
+                // The previous tab may have left a view window for a different field.
+                self.interaction.view = None;
                 self.rebuild_compare(cx);
             }
         }
@@ -1503,8 +1515,20 @@ impl StudioApp {
         collapsed_heatmap: bool,
     ) {
         self.last_array = Some(array.clone());
-        self.axis_caption =
-            format!("X: {} · Y: {}", plot.x_axis.title(), plot.y_axis.title()).into();
+        let time_len = self.time_len_for_plot(plot);
+        let mut caption = format!("X: {} · Y: {}", plot.x_axis.title(), plot.y_axis.title());
+        if matches!(plot.kind, PlotKind::Heatmap | PlotKind::Contour)
+            && let (Some(lo), Some(hi)) = (plot.vmin, plot.vmax)
+        {
+            caption.push_str(&format!(
+                " · {} {lo:.3}–{hi:.3}",
+                t("plot.color_scale", self.locale)
+            ));
+            if time_len > 1 {
+                caption.push_str(&format!(" · {}", t("plot.color_all_times", self.locale)));
+            }
+        }
+        self.axis_caption = caption.into();
         let packing = Uuid::parse_str(&plot.dataset_id)
             .ok()
             .map(DatasetId)
@@ -1547,37 +1571,44 @@ impl StudioApp {
             format!(" · {packing}")
         };
         let kind_label = plot_kind_label(plot, self.locale);
+        let time_part = if time_len > 1 {
+            format!(" · t={}", plot.time_index)
+        } else {
+            String::new()
+        };
         if let Some((ny, nx, _)) = array.as_2d() {
             self.probe_text = format!(
-                "{} · {}×{} · {} · t={} · {range}{units}{pack}",
-                plot.style.title, ny, nx, kind_label, plot.time_index,
+                "{} · {}×{} · {}{time_part} · {range}{units}{pack}",
+                plot.style.title, ny, nx, kind_label,
             )
             .into();
         } else if collapsed_heatmap {
             self.probe_text = format!(
-                "{} · {} · t={} · {} · len {}{pack}",
+                "{} · {}{time_part} · {} · len {}{pack}",
                 plot.style.title,
                 t("plot.collapsed_1d", self.locale),
-                plot.time_index,
                 units,
                 array.len(),
             )
             .into();
         } else {
             self.probe_text = format!(
-                "{} · len {} · {} · t={} · {units}{pack}",
+                "{} · len {} · {}{time_part} · {units}{pack}",
                 plot.style.title,
                 array.len(),
                 kind_label,
-                plot.time_index,
             )
             .into();
         }
-        self.session.set_status(format!(
-            "{} · t={}",
-            plot_tab_label(plot, self.locale),
-            plot.time_index
-        ));
+        self.session.set_status(if time_len > 1 {
+            format!(
+                "{} · t={}",
+                plot_tab_label(plot, self.locale),
+                plot.time_index
+            )
+        } else {
+            plot_tab_label(plot, self.locale)
+        });
     }
 
     fn rebuild_compare(&mut self, cx: &mut Context<Self>) {
@@ -2145,6 +2176,10 @@ impl Render for StudioApp {
                         plot_titles: &plot_titles,
                         error: error.clone(),
                         time_index: active_plot.as_ref().map(|p| p.time_index).unwrap_or(0),
+                        time_len: active_plot
+                            .as_ref()
+                            .map(|p| self.time_len_for_plot(p))
+                            .unwrap_or(1),
                     },
                     inspector: InspectorModel {
                         variable: variable_meta.as_ref(),
@@ -2246,45 +2281,56 @@ fn workbench(
         Some(ContentTab::Compare) => Some(t("tab.compare", locale).to_string()),
         None => None,
     };
-    h_flex()
-        .items_stretch()
-        .flex_1()
-        .min_h_0()
-        .child(catalog_rail(catalog, cx))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .when(!empty_session, |el| {
-                    el.child(content_tab_bar(locale, tabs, active_tab, rem_size, cx))
-                        .when_some(crumb, |el, text| {
-                            el.child(
-                                div()
-                                    .px_3()
-                                    .py_1()
-                                    .border_b_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(cx.theme().sidebar)
-                                    .child(
-                                        Label::new(text)
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground),
-                                    ),
-                            )
-                        })
-                })
-                .child(match active {
-                    Some(ContentTab::File { .. }) => {
-                        inspect_pane(locale, file, cx).into_any_element()
-                    }
-                    Some(ContentTab::Plot { .. }) | Some(ContentTab::Compare) => {
-                        visualize_pane(locale, plot, inspector, cx).into_any_element()
-                    }
-                    None if empty_session => home_pane(locale, cx).into_any_element(),
-                    None => editor_empty(locale, cx).into_any_element(),
-                }),
-        )
+    let sidebar_w = rems(18.).to_pixels(rem_size);
+    div().flex_1().min_h_0().w_full().overflow_hidden().child(
+        h_resizable("studio-shell")
+            .child(
+                resizable_panel()
+                    .size(sidebar_w)
+                    .size_range(rems(12.).to_pixels(rem_size)..rems(28.).to_pixels(rem_size))
+                    .child(catalog_rail(catalog, cx)),
+            )
+            .child(
+                resizable_panel()
+                    .size_range(rems(24.).to_pixels(rem_size)..Pixels::MAX)
+                    .child(
+                        v_flex()
+                            .size_full()
+                            .min_w_0()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .when(!empty_session, |el| {
+                                el.child(content_tab_bar(locale, tabs, active_tab, rem_size, cx))
+                                    .when_some(crumb, |el, text| {
+                                        el.child(
+                                            div()
+                                                .px_3()
+                                                .py_1()
+                                                .border_b_1()
+                                                .border_color(cx.theme().border)
+                                                .bg(cx.theme().sidebar)
+                                                .child(
+                                                    Label::new(text)
+                                                        .text_xs()
+                                                        .text_color(cx.theme().foreground),
+                                                ),
+                                        )
+                                    })
+                            })
+                            .child(match active {
+                                Some(ContentTab::File { .. }) => {
+                                    inspect_pane(locale, file, cx).into_any_element()
+                                }
+                                Some(ContentTab::Plot { .. }) | Some(ContentTab::Compare) => {
+                                    visualize_pane(locale, plot, inspector, rem_size, cx)
+                                        .into_any_element()
+                                }
+                                None if empty_session => home_pane(locale, cx).into_any_element(),
+                                None => editor_empty(locale, cx).into_any_element(),
+                            }),
+                    ),
+            ),
+    )
 }
 
 fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl IntoElement {
@@ -2298,10 +2344,8 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
     } = model;
     let app = cx.entity();
     v_flex()
-        .w_72()
+        .size_full()
         .min_h_0()
-        .border_r_1()
-        .border_color(cx.theme().border)
         .bg(cx.theme().sidebar)
         .child(
             h_flex()
@@ -2315,7 +2359,7 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
                     Label::new(t("panel.connections", locale))
                         .text_xs()
                         .font_semibold()
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(cx.theme().foreground),
                 ),
         )
         .child(
@@ -2332,7 +2376,7 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
                     .text_sm()
                     .px_3()
                     .py_3()
-                    .text_color(cx.theme().muted_foreground),
+                    .text_color(cx.theme().foreground),
             )
         })
         .child(
@@ -2477,11 +2521,7 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
                                                 .text_sm()
                                                 .font_semibold()
                                                 .truncate()
-                                                .text_color(if is_open {
-                                                    cx.theme().sidebar_foreground
-                                                } else {
-                                                    cx.theme().muted_foreground
-                                                }),
+                                                .text_color(cx.theme().sidebar_foreground),
                                         )
                                         .child(div().flex_1())
                                         .child(format_pill(format.clone())),
@@ -2497,8 +2537,9 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
                                     .gap_0p5()
                                     .py_1()
                                     .children(meta_rows.iter().map(|(key, value)| {
-                                        v_flex()
-                                            .gap_0()
+                                        h_flex()
+                                            .items_start()
+                                            .gap_2()
                                             .px_1()
                                             .min_w_0()
                                             .child(
@@ -2508,7 +2549,9 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
                                                             .into(),
                                                     ))
                                                     .text_xs()
-                                                    .text_color(cx.theme().muted_foreground),
+                                                    .w(rems(5.5))
+                                                    .flex_none()
+                                                    .text_color(cx.theme().sidebar_foreground),
                                             )
                                             .child(
                                                 Label::new(sidebar_meta_value(value))
@@ -2516,10 +2559,10 @@ fn catalog_rail(model: CatalogModel<'_>, cx: &mut Context<StudioApp>) -> impl In
                                                         format!("conn-meta-value-{row_key}-{key}")
                                                             .into(),
                                                     ))
-                                                    .text_sm()
+                                                    .text_xs()
                                                     .whitespace_normal()
                                                     .min_w_0()
-                                                    .pr_1()
+                                                    .flex_1()
                                                     .text_color(cx.theme().sidebar_foreground),
                                             )
                                     }))
@@ -2560,7 +2603,7 @@ fn rail_label(title: String, cx: &App) -> impl IntoElement {
             Label::new(title)
                 .text_xs()
                 .font_semibold()
-                .text_color(cx.theme().muted_foreground),
+                .text_color(cx.theme().foreground),
         )
 }
 
@@ -2638,7 +2681,7 @@ fn home_pane(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
                         .child(
                             Label::new(t("home.lead", locale))
                                 .text_sm()
-                                .text_color(cx.theme().muted_foreground),
+                                .text_color(cx.theme().foreground),
                         ),
                 )
                 .child(
@@ -2653,23 +2696,9 @@ fn home_pane(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
                     ),
                 )
                 .child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            Label::new(format!("1  {}", t("home.step.open", locale)))
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .child(
-                            Label::new(format!("2  {}", t("home.step.inspect", locale)))
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground),
-                        )
-                        .child(
-                            Label::new(format!("3  {}", t("home.step.plot", locale)))
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground),
-                        ),
+                    Label::new(t("home.steps", locale))
+                        .text_sm()
+                        .text_color(cx.theme().foreground),
                 ),
         )
         .child(
@@ -2686,28 +2715,20 @@ fn home_pane(locale: Locale, cx: &mut Context<StudioApp>) -> impl IntoElement {
                     Label::new(format!("v{APP_VERSION}"))
                         .text_xs()
                         .font_family(SharedString::from("monospace"))
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(cx.theme().foreground),
                 )
-                .child(
-                    Label::new("·")
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
-                )
+                .child(Label::new("·").text_xs().text_color(cx.theme().foreground))
                 .child(
                     Label::new(formats)
                         .text_xs()
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(cx.theme().foreground),
                 )
-                .child(
-                    Label::new("·")
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground),
-                )
+                .child(Label::new("·").text_xs().text_color(cx.theme().foreground))
                 .child(
                     Label::new(APP_LICENSE)
                         .text_xs()
                         .font_family(SharedString::from("monospace"))
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(cx.theme().foreground),
                 ),
         )
 }
@@ -2729,7 +2750,7 @@ fn editor_empty(locale: Locale, cx: &App) -> impl IntoElement {
         .child(
             Label::new(t("editor.empty.hint", locale))
                 .text_sm()
-                .text_color(cx.theme().muted_foreground),
+                .text_color(cx.theme().foreground),
         )
 }
 
@@ -2762,10 +2783,7 @@ fn inspect_pane(
                     .flex_1()
                     .items_center()
                     .justify_center()
-                    .child(
-                        Label::new(t("browse.empty", locale))
-                            .text_color(cx.theme().muted_foreground),
-                    )
+                    .child(Label::new(t("browse.empty", locale)).text_color(cx.theme().foreground))
                     .into_any_element(),
                 Some((name, format, source, n_vars)) => v_flex()
                     .gap_4()
@@ -2790,7 +2808,7 @@ fn inspect_pane(
                                     Label::new(t("panel.groups", locale))
                                         .text_xs()
                                         .font_semibold()
-                                        .text_color(cx.theme().muted_foreground),
+                                        .text_color(cx.theme().foreground),
                                 )
                                 .children(groups.iter().map(|group| {
                                     let group = group.clone();
@@ -2859,6 +2877,7 @@ fn copyable_rows(
     rows: Vec<(String, String)>,
     id_prefix: &str,
     locale: Locale,
+    compact: bool,
     cx: &mut Context<StudioApp>,
 ) -> Vec<AnyElement> {
     let app = cx.entity();
@@ -2874,14 +2893,15 @@ fn copyable_rows(
                 .items_center()
                 .gap_3()
                 .px_4()
-                .py_2()
+                .when(compact, |el| el.py_1())
+                .when(!compact, |el| el.py_2())
                 .when(i % 2 == 1, |el| el.bg(cx.theme().muted.opacity(0.35)))
                 .child(
                     Label::new(k)
                         .id(ElementId::Name(format!("{id_prefix}-k-{i}").into()))
                         .text_xs()
                         .w(rems(7.))
-                        .text_color(cx.theme().muted_foreground),
+                        .text_color(cx.theme().foreground),
                 )
                 .child(
                     Label::new(v)
@@ -2906,13 +2926,12 @@ fn copyable_rows(
         .collect()
 }
 
-fn variable_card(
+fn variable_meta_rows(
     var: &VariableMetadata,
-    file_ds: Option<DatasetId>,
     locale: Locale,
-    cx: &mut Context<StudioApp>,
-) -> AnyElement {
-    let rows: Vec<(String, String)> = vec![
+    include_dims: bool,
+) -> Vec<(String, String)> {
+    let mut rows = vec![
         (t("meta.name", locale), var.name.clone()),
         (t("meta.dtype", locale), var.dtype.to_string()),
         (t("meta.shape", locale), format!("{:?}", var.shape)),
@@ -2920,11 +2939,29 @@ fn variable_card(
             t("meta.units", locale),
             var.units.clone().unwrap_or_else(|| "—".into()),
         ),
-        (t("meta.dims", locale), var.dimensions.join(", ")),
-        (t("meta.fill", locale), format!("{:?}", var.fill_value)),
-        (t("meta.scale", locale), format!("{:?}", var.scale_factor)),
-        (t("meta.offset", locale), format!("{:?}", var.add_offset)),
     ];
+    if include_dims {
+        rows.push((t("meta.dims", locale), var.dimensions.join(", ")));
+    }
+    if let Some(fill) = var.fill_value {
+        rows.push((t("meta.fill", locale), fill.to_string()));
+    }
+    if let Some(scale) = var.scale_factor {
+        rows.push((t("meta.scale", locale), scale.to_string()));
+    }
+    if let Some(offset) = var.add_offset {
+        rows.push((t("meta.offset", locale), offset.to_string()));
+    }
+    rows
+}
+
+fn variable_card(
+    var: &VariableMetadata,
+    file_ds: Option<DatasetId>,
+    locale: Locale,
+    cx: &mut Context<StudioApp>,
+) -> AnyElement {
+    let rows = variable_meta_rows(var, locale, true);
     let all_text = rows
         .iter()
         .map(|(k, v)| format!("{k}: {v}"))
@@ -2997,6 +3034,7 @@ fn variable_card(
             rows,
             &format!("copy-row-var-{card_id}"),
             locale,
+            true,
             cx,
         ))
         .into_any_element()
@@ -3056,6 +3094,7 @@ fn meta_sheet(
             rows,
             &format!("copy-row-{sheet_id}"),
             locale,
+            false,
             cx,
         ))
 }
@@ -3064,6 +3103,7 @@ fn visualize_pane(
     locale: Locale,
     model: PlotPaneModel<'_>,
     inspector: InspectorModel<'_>,
+    rem_size: Pixels,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let PlotPaneModel {
@@ -3080,6 +3120,7 @@ fn visualize_pane(
         plot_titles,
         error,
         time_index,
+        time_len,
     } = model;
     let has_plot = inspector.plot.is_some();
     let app = cx.entity();
@@ -3090,255 +3131,259 @@ fn visualize_pane(
     } else {
         t("action.play", locale)
     };
-    h_flex()
-        .items_stretch()
-        .flex_1()
+    let plot_column = v_flex()
+        .size_full()
+        .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .bg(cx.theme().background)
         .child(
             v_flex()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(
-                    v_flex()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
-                        .child(
-                            h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1()
-                                .px_3()
-                                .pt_1()
-                                .pb_2()
-                                .child(
-                                    Button::new("view-reset")
-                                        .small()
-                                        .label(t("action.reset_view", locale))
-                                        .ghost()
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.reset_view(cx)),
-                                        ),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    Button::new("time-prev")
-                                        .small()
-                                        .icon(IconName::ChevronLeft)
-                                        .ghost()
-                                        .tooltip(t("action.time_prev", locale))
-                                        .accessibility_label(t("action.time_prev", locale))
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.step_time(-1, cx)),
-                                        ),
-                                )
-                                .child(
-                                    Label::new(time_badge)
-                                        .text_xs()
-                                        .font_family(SharedString::from("monospace"))
-                                        .text_color(cx.theme().muted_foreground),
-                                )
-                                .child(
-                                    Button::new("time-next")
-                                        .small()
-                                        .icon(IconName::ChevronRight)
-                                        .ghost()
-                                        .tooltip(t("action.time_next", locale))
-                                        .accessibility_label(t("action.time_next", locale))
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.step_time(1, cx)),
-                                        ),
-                                )
-                                .child(
-                                    Button::new("time-play")
-                                        .small()
-                                        .icon(if playing {
-                                            IconName::Pause
-                                        } else {
-                                            IconName::Play
-                                        })
-                                        .label(play_label)
-                                        .ghost()
-                                        .selected(playing)
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.toggle_play(cx)),
-                                        ),
-                                )
-                                .child(
-                                    Button::new("export")
-                                        .small()
-                                        .label(t("action.export", locale))
-                                        .dropdown_caret(true)
-                                        .dropdown_menu({
-                                            let app = app.clone();
-                                            move |menu, _, _| {
-                                                menu.item(
-                                                    PopupMenuItem::new(t("export.csv", locale))
-                                                        .on_click({
-                                                            let app = app.clone();
-                                                            move |_, _, cx| {
-                                                                app.update(cx, |this, cx| {
-                                                                    this.export_csv(cx)
-                                                                });
-                                                            }
-                                                        }),
-                                                )
-                                                .item(
-                                                    PopupMenuItem::new(t("export.image", locale))
-                                                        .on_click({
-                                                            let app = app.clone();
-                                                            move |_, _, cx| {
-                                                                app.update(cx, |this, cx| {
-                                                                    this.export_png(cx)
-                                                                });
-                                                            }
-                                                        }),
-                                                )
-                                            }
-                                        }),
-                                ),
-                        ),
-                )
-                .when(compare_mode && !plot_titles.is_empty(), |el| {
-                    el.child(
-                        v_flex()
-                            .gap_2()
-                            .px_3()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                h_flex().items_center().gap_2().child(div().flex_1()).child(
-                                    Button::new("compare-link-time")
-                                        .small()
-                                        .label(if compare_link_time {
-                                            t("compare.link_time_on", locale)
-                                        } else {
-                                            t("compare.link_time_off", locale)
-                                        })
-                                        .ghost()
-                                        .selected(compare_link_time)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.compare.link_time = !this.compare.link_time;
-                                            cx.notify();
-                                        })),
-                                ),
-                            )
-                            .child(
-                                // Left | Right side-by-side; only picker buttons wrap inside each column.
-                                h_flex()
-                                    .flex_nowrap()
-                                    .items_start()
-                                    .gap_3()
-                                    .min_w_0()
-                                    .child(compare_picker(
-                                        locale,
-                                        "left",
-                                        t("compare.left", locale),
-                                        plot_titles,
-                                        compare_left_id.as_ref(),
-                                        cx,
-                                    ))
-                                    .child(compare_picker(
-                                        locale,
-                                        "right",
-                                        t("compare.right", locale),
-                                        plot_titles,
-                                        compare_right_id.as_ref(),
-                                        cx,
-                                    )),
-                            ),
-                    )
-                })
-                .when(compare_mode && plot_titles.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                Label::new(t("compare.empty", locale))
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground),
-                            ),
-                    )
-                })
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
                 .child(
                     h_flex()
-                        .items_stretch()
-                        .flex_1()
-                        .min_h_0()
-                        .p_4()
-                        .gap_3()
-                        .child(plot_surface(
-                            locale,
-                            &format!("plot-frame-{plot_epoch}"),
-                            plot_image,
-                            true,
-                            cx,
-                        ))
-                        .when(compare_mode, |el| {
-                            el.child(plot_surface(
-                                locale,
-                                &format!("plot-frame-right-{plot_epoch}"),
-                                plot_image_right,
-                                false,
-                                cx,
-                            ))
-                        }),
-                )
-                .when(!axis_caption.is_empty() || !probe.is_empty(), |el| {
-                    el.child(
-                        div().px_4().pb_2().child(
-                            v_flex()
-                                .rounded_lg()
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .bg(cx.theme().sidebar)
-                                .when(!axis_caption.is_empty(), |box_| {
-                                    box_.child(
-                                        div()
-                                            .px_3()
-                                            .py_1()
-                                            .when(!probe.is_empty(), |r| {
-                                                r.border_b_1().border_color(cx.theme().border)
-                                            })
-                                            .child(
-                                                Label::new(axis_caption)
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground),
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .px_3()
+                        .pt_1()
+                        .pb_2()
+                        .child(
+                            Button::new("view-reset")
+                                .small()
+                                .label(t("action.reset_view", locale))
+                                .ghost()
+                                .on_click(cx.listener(|this, _, _, cx| this.reset_view(cx))),
+                        )
+                        .child(div().flex_1())
+                        .when(time_len > 1, |el| {
+                            el.child(
+                                Button::new("time-prev")
+                                    .small()
+                                    .icon(IconName::ChevronLeft)
+                                    .ghost()
+                                    .tooltip(t("action.time_prev", locale))
+                                    .accessibility_label(t("action.time_prev", locale))
+                                    .on_click(cx.listener(|this, _, _, cx| this.step_time(-1, cx))),
+                            )
+                            .child(
+                                Label::new(time_badge)
+                                    .text_xs()
+                                    .font_family(SharedString::from("monospace"))
+                                    .text_color(cx.theme().foreground),
+                            )
+                            .child(
+                                Button::new("time-next")
+                                    .small()
+                                    .icon(IconName::ChevronRight)
+                                    .ghost()
+                                    .tooltip(t("action.time_next", locale))
+                                    .accessibility_label(t("action.time_next", locale))
+                                    .on_click(cx.listener(|this, _, _, cx| this.step_time(1, cx))),
+                            )
+                            .child(
+                                Button::new("time-play")
+                                    .small()
+                                    .icon(if playing {
+                                        IconName::Pause
+                                    } else {
+                                        IconName::Play
+                                    })
+                                    .label(play_label)
+                                    .ghost()
+                                    .selected(playing)
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
+                            )
+                        })
+                        .child(
+                            Button::new("export")
+                                .small()
+                                .label(t("action.export", locale))
+                                .dropdown_caret(true)
+                                .dropdown_menu({
+                                    let app = app.clone();
+                                    move |menu, _, _| {
+                                        menu.item(
+                                            PopupMenuItem::new(t("export.csv", locale)).on_click({
+                                                let app = app.clone();
+                                                move |_, _, cx| {
+                                                    app.update(cx, |this, cx| this.export_csv(cx));
+                                                }
+                                            }),
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(t("export.image", locale)).on_click(
+                                                {
+                                                    let app = app.clone();
+                                                    move |_, _, cx| {
+                                                        app.update(cx, |this, cx| {
+                                                            this.export_png(cx)
+                                                        });
+                                                    }
+                                                },
                                             ),
-                                    )
-                                })
-                                .when(!probe.is_empty(), |box_| {
-                                    box_.child(
-                                        h_flex().items_center().h_8().px_3().child(
-                                            Label::new(probe)
-                                                .text_xs()
-                                                .font_family(SharedString::from("monospace"))
-                                                .text_color(cx.theme().muted_foreground),
-                                        ),
-                                    )
+                                        )
+                                    }
                                 }),
                         ),
+                ),
+        )
+        .when(compare_mode && !plot_titles.is_empty(), |el| {
+            el.child(
+                v_flex()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        h_flex().items_center().gap_2().child(div().flex_1()).child(
+                            Button::new("compare-link-time")
+                                .small()
+                                .label(if compare_link_time {
+                                    t("compare.link_time_on", locale)
+                                } else {
+                                    t("compare.link_time_off", locale)
+                                })
+                                .ghost()
+                                .selected(compare_link_time)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.compare.link_time = !this.compare.link_time;
+                                    cx.notify();
+                                })),
+                        ),
                     )
-                })
-                .when(has_error, |el| {
-                    el.child(
-                        div()
-                            .px_3()
-                            .py_1()
-                            .bg(cx.theme().danger.opacity(0.16))
-                            .child(Label::new(error).text_xs().text_color(cx.theme().danger)),
-                    )
+                    .child(
+                        // Left | Right side-by-side; only picker buttons wrap inside each column.
+                        h_flex()
+                            .flex_nowrap()
+                            .items_start()
+                            .gap_3()
+                            .min_w_0()
+                            .child(compare_picker(
+                                locale,
+                                "left",
+                                t("compare.left", locale),
+                                plot_titles,
+                                compare_left_id.as_ref(),
+                                cx,
+                            ))
+                            .child(compare_picker(
+                                locale,
+                                "right",
+                                t("compare.right", locale),
+                                plot_titles,
+                                compare_right_id.as_ref(),
+                                cx,
+                            )),
+                    ),
+            )
+        })
+        .when(compare_mode && plot_titles.is_empty(), |el| {
+            el.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Label::new(t("compare.empty", locale))
+                            .text_sm()
+                            .text_color(cx.theme().foreground),
+                    ),
+            )
+        })
+        .child(
+            h_flex()
+                .items_stretch()
+                .flex_1()
+                .min_h_0()
+                .p_4()
+                .gap_3()
+                .child(plot_surface(
+                    locale,
+                    &format!("plot-frame-{plot_epoch}"),
+                    plot_image,
+                    true,
+                    cx,
+                ))
+                .when(compare_mode, |el| {
+                    el.child(plot_surface(
+                        locale,
+                        &format!("plot-frame-right-{plot_epoch}"),
+                        plot_image_right,
+                        false,
+                        cx,
+                    ))
                 }),
         )
-        .when(!compare_mode && has_plot, |el| {
-            el.child(plot_inspector_panel(locale, inspector, cx))
+        .when(!axis_caption.is_empty() || !probe.is_empty(), |el| {
+            el.child(
+                div().flex_none().px_4().pb_2().child(
+                    v_flex()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().sidebar)
+                        .when(!axis_caption.is_empty(), |box_| {
+                            box_.child(
+                                div()
+                                    .px_3()
+                                    .py_1()
+                                    .when(!probe.is_empty(), |r| {
+                                        r.border_b_1().border_color(cx.theme().border)
+                                    })
+                                    .child(
+                                        Label::new(axis_caption)
+                                            .text_xs()
+                                            .text_color(cx.theme().foreground),
+                                    ),
+                            )
+                        })
+                        .when(!probe.is_empty(), |box_| {
+                            box_.child(
+                                h_flex().items_center().h_8().px_3().child(
+                                    Label::new(probe)
+                                        .text_xs()
+                                        .font_family(SharedString::from("monospace"))
+                                        .text_color(cx.theme().foreground),
+                                ),
+                            )
+                        }),
+                ),
+            )
         })
+        .when(has_error, |el| {
+            el.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .bg(cx.theme().danger.opacity(0.16))
+                    .child(Label::new(error).text_xs().text_color(cx.theme().danger)),
+            )
+        });
+    let body = if !compare_mode && has_plot {
+        let inspector_w = rems(18.).to_pixels(rem_size);
+        h_resizable("plot-shell")
+            .child(resizable_panel().child(plot_column))
+            .child(
+                resizable_panel()
+                    .size(inspector_w)
+                    .size_range(rems(12.).to_pixels(rem_size)..rems(28.).to_pixels(rem_size))
+                    .child(plot_inspector_panel(locale, inspector, time_len, cx)),
+            )
+            .into_any_element()
+    } else {
+        plot_column.flex_1().into_any_element()
+    };
+    div()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
+        .child(body)
 }
 
 fn compare_picker(
@@ -3361,7 +3406,7 @@ fn compare_picker(
                 Label::new(title)
                     .text_xs()
                     .font_semibold()
-                    .text_color(cx.theme().muted_foreground),
+                    .text_color(cx.theme().foreground),
             ),
         )
         .child(
@@ -3524,7 +3569,7 @@ fn plot_surface(
                                 .child(
                                     Label::new(t("plot.empty", locale))
                                         .text_sm()
-                                        .text_color(cx.theme().muted_foreground),
+                                        .text_color(cx.theme().foreground),
                                 )
                                 .into_any_element(),
                         }),
@@ -3593,6 +3638,7 @@ fn plot_tab_label(plot: &plot_core::PlotDocument, locale: Locale) -> String {
 fn plot_inspector_panel(
     locale: Locale,
     model: InspectorModel<'_>,
+    time_len: usize,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let InspectorModel {
@@ -3643,26 +3689,14 @@ fn plot_inspector_panel(
         .and_then(|p| p.y_source.clone().or_else(|| Some(p.variable.clone())))
         .unwrap_or_default();
     let meta_rows = variable
-        .map(|v| {
-            vec![
-                (t("meta.name", locale), v.name.clone()),
-                (t("meta.dtype", locale), v.dtype.to_string()),
-                (t("meta.shape", locale), format!("{:?}", v.shape)),
-                (
-                    t("meta.units", locale),
-                    v.units.clone().unwrap_or_else(|| "—".into()),
-                ),
-                (t("meta.fill", locale), format!("{:?}", v.fill_value)),
-                (t("meta.scale", locale), format!("{:?}", v.scale_factor)),
-                (t("meta.offset", locale), format!("{:?}", v.add_offset)),
-            ]
-        })
+        .map(|v| variable_meta_rows(v, locale, false))
         .unwrap_or_default();
 
     v_flex()
         .id("inspector-rail")
-        .w_72()
+        .size_full()
         .min_h_0()
+        .flex_1()
         .overflow_y_scroll()
         .overflow_x_hidden()
         .border_l_1()
@@ -3672,7 +3706,7 @@ fn plot_inspector_panel(
         .child(div().p_3().child(if meta_rows.is_empty() {
             Label::new(t("none", locale))
                 .text_xs()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(cx.theme().foreground)
                 .into_any_element()
         } else {
             description_rows(&meta_rows).into_any_element()
@@ -3687,7 +3721,7 @@ fn plot_inspector_panel(
                 })
                 .text_xs()
                 .font_family(SharedString::from("monospace"))
-                .text_color(cx.theme().muted_foreground),
+                .text_color(cx.theme().foreground),
             ),
         )
         .when(plot.is_some(), |el| {
@@ -4024,12 +4058,16 @@ fn plot_inspector_panel(
             div().p_3().child(
                 Label::new(
                     plot.map(|p| {
-                        format!(
-                            "{} · t={} · {}",
-                            plot_tab_label(p, locale),
-                            p.time_index,
-                            p.style.colormap
-                        )
+                        if time_len > 1 {
+                            format!(
+                                "{} · t={} · {}",
+                                plot_tab_label(p, locale),
+                                p.time_index,
+                                p.style.colormap
+                            )
+                        } else {
+                            format!("{} · {}", plot_tab_label(p, locale), p.style.colormap)
+                        }
                     })
                     .unwrap_or_else(|| t("none", locale)),
                 )
@@ -4045,6 +4083,11 @@ fn status_bar(
     error: &SharedString,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
+    let message = if error.is_empty() {
+        status.to_string()
+    } else {
+        error.to_string()
+    };
     let mut bar = StatusBar::new().left(
         h_flex()
             .items_center()
@@ -4054,20 +4097,21 @@ fn status_bar(
             } else {
                 cx.theme().danger
             }))
-            .child(Label::new(status.to_string()).text_xs())
-            .when(!error.is_empty(), |el| {
-                el.child(
-                    Label::new(error.clone())
-                        .text_xs()
-                        .text_color(cx.theme().danger),
-                )
-            }),
+            .child(
+                Label::new(message)
+                    .text_xs()
+                    .text_color(if error.is_empty() {
+                        cx.theme().foreground
+                    } else {
+                        cx.theme().danger
+                    }),
+            ),
     );
     bar = bar.right(
         Label::new(t("status.formats", locale))
             .text_xs()
             .font_family(SharedString::from("monospace"))
-            .text_color(cx.theme().muted_foreground),
+            .text_color(cx.theme().foreground),
     );
     bar
 }

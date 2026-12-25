@@ -102,8 +102,10 @@ impl HeatmapPlot {
             }
         }
 
-        // Coastline basemap on geographic axes (over field, under colorbar).
-        draw_coastlines(fb, x_lo, x_hi, y_lo, y_hi, plot_x0, plot_y0, plot_w, plot_h);
+        // Coastline basemap only when the axes are named lon/lat, not grid indexes.
+        if axes_are_geographic(data) {
+            draw_coastlines(fb, x_lo, x_hi, y_lo, y_hi, plot_x0, plot_y0, plot_w, plot_h);
+        }
 
         // Contour overlays via the `contour` crate (d3-contour / smoothed isolines).
         if matches!(doc.kind, PlotKind::Contour) {
@@ -139,10 +141,60 @@ impl HeatmapPlot {
             Rgba::rgb(230, 235, 240)
         };
         for tick in &ticks {
+            if !tick_in_range(tick.value, vmin, vmax) {
+                continue;
+            }
             let y = tick.position.round() as i32;
+            if y < cb_y0 || y > cb_y1 {
+                continue;
+            }
             fb.line(cb_x1, y, cb_x1 + 5, y, tick_color);
-            // Vertically center the 7px glyph on the tick.
-            draw_text_5x7(fb, cb_x1 + 7, y - 3, &tick.label, tick_color);
+            // Vertically center the 7px glyph on the tick, kept on the bar.
+            let label_y = (y - 3).clamp(cb_y0, (cb_y1 - 7).max(cb_y0));
+            draw_text_5x7(fb, cb_x1 + 7, label_y, &tick.label, tick_color);
+        }
+
+        let xticks = build_ticks(x_lo, x_hi, plot_x0, plot_x1, 5);
+        let yticks = build_ticks(y_lo, y_hi, plot_y1, plot_y0, 5);
+        for tick in &xticks {
+            if !tick_in_range(tick.value, x_lo, x_hi) {
+                continue;
+            }
+            let x = tick.position.round() as i32;
+            if x < plot_x0 as i32 || x > plot_x1 as i32 {
+                continue;
+            }
+            fb.line(x, plot_y1 as i32, x, plot_y1 as i32 + 4, tick_color);
+            let label_w = digits::text_width(&tick.label);
+            let lx = (x - label_w / 2).max(0);
+            draw_text_5x7(fb, lx, plot_y1 as i32 + 6, &tick.label, tick_color);
+        }
+        for tick in &yticks {
+            if !tick_in_range(tick.value, y_lo, y_hi) {
+                continue;
+            }
+            let y = tick.position.round() as i32;
+            if y < plot_y0 as i32 || y > plot_y1 as i32 {
+                continue;
+            }
+            fb.line(plot_x0 as i32 - 4, y, plot_x0 as i32, y, tick_color);
+            let label_w = digits::text_width(&tick.label);
+            let lx = (plot_x0 as i32 - label_w - 6).max(0);
+            draw_text_5x7(fb, lx, y - 3, &tick.label, tick_color);
+        }
+        if let Some(name) = data.coordinates.get(1).map(|c| c.name.as_str()) {
+            let title_w = digits::text_width(name);
+            let tx = ((plot_x0 + plot_x1) as i32 - title_w) / 2;
+            draw_text_5x7(
+                fb,
+                tx.max(0),
+                (height as i32 - 12).max(plot_y1 as i32 + 16),
+                name,
+                tick_color,
+            );
+        }
+        if let Some(name) = data.coordinates.first().map(|c| c.name.as_str()) {
+            draw_text_5x7(fb, 4, 4, name, tick_color);
         }
 
         let border = Rgba::rgb(90, 100, 115);
@@ -249,6 +301,39 @@ impl HeatmapPlot {
             value,
         })
     }
+}
+
+fn tick_in_range(value: f64, a: f64, b: f64) -> bool {
+    let lo = a.min(b);
+    let hi = a.max(b);
+    let pad = (hi - lo).abs() * 1e-6 + 1e-9;
+    value >= lo - pad && value <= hi + pad
+}
+
+fn axes_are_geographic(data: &DataArray) -> bool {
+    let Some(y) = data.coordinates.first() else {
+        return false;
+    };
+    let Some(x) = data.coordinates.get(1) else {
+        return false;
+    };
+    is_longitude_name(&x.name) && is_latitude_name(&y.name)
+}
+
+fn is_longitude_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let short = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    short == "lon"
+        || short == "long"
+        || short.contains("longitude")
+        || short == "xlong"
+        || short.starts_with("xlong_")
+}
+
+fn is_latitude_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let short = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    short == "lat" || short.contains("latitude") || short == "xlat" || short.starts_with("xlat_")
 }
 
 fn axis_extent(data: &DataArray, coord_idx: usize) -> Option<(f64, f64)> {
@@ -526,6 +611,20 @@ mod tests {
         // Top row is the high-y end, bottom row the low-y end.
         assert_eq!(rows[0], 4);
         assert_eq!(*rows.last().unwrap(), 0);
+    }
+
+    #[test]
+    fn grid_index_axes_are_not_geographic() {
+        let data = grid(4, 4, vec![0.0, 1.0, 2.0, 3.0], vec![0.0, 1.0, 2.0, 3.0]);
+        assert!(!axes_are_geographic(&data));
+    }
+
+    #[test]
+    fn lon_lat_axes_are_geographic() {
+        let mut data = grid(2, 2, vec![-10.0, 10.0], vec![100.0, 120.0]);
+        data.coordinates[0].name = "lat".into();
+        data.coordinates[1].name = "lon".into();
+        assert!(axes_are_geographic(&data));
     }
 
     #[test]

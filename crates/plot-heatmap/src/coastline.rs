@@ -413,17 +413,96 @@ pub fn draw_coastlines(
             if (x1 - x0).abs() > plot_w * 0.45 {
                 continue;
             }
-            // Cull if both endpoints are far outside the plot.
-            let outside = |x: f32, y: f32| {
-                x < plot_x0 - 40.0
-                    || x > plot_x0 + plot_w + 40.0
-                    || y < plot_y0 - 40.0
-                    || y > plot_y0 + plot_h + 40.0
-            };
-            if outside(x0, y0) && outside(x1, y1) {
+            let Some((cx0, cy0, cx1, cy1)) = clip_segment(
+                x0,
+                y0,
+                x1,
+                y1,
+                plot_x0,
+                plot_y0,
+                plot_x0 + plot_w,
+                plot_y0 + plot_h,
+            ) else {
                 continue;
+            };
+            fb.line_aa(cx0, cy0, cx1, cy1, color);
+        }
+    }
+}
+
+/// Cohen–Sutherland clip so coastlines stay inside the field.
+#[allow(clippy::too_many_arguments)]
+fn clip_segment(
+    mut x0: f32,
+    mut y0: f32,
+    mut x1: f32,
+    mut y1: f32,
+    xmin: f32,
+    ymin: f32,
+    xmax: f32,
+    ymax: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    const LEFT: u8 = 1;
+    const RIGHT: u8 = 2;
+    const BOTTOM: u8 = 4;
+    const TOP: u8 = 8;
+    let code = |x: f32, y: f32| {
+        let mut c = 0;
+        if x < xmin {
+            c |= LEFT;
+        } else if x > xmax {
+            c |= RIGHT;
+        }
+        if y < ymin {
+            c |= TOP;
+        } else if y > ymax {
+            c |= BOTTOM;
+        }
+        c
+    };
+    let mut c0 = code(x0, y0);
+    let mut c1 = code(x1, y1);
+    loop {
+        if c0 == 0 && c1 == 0 {
+            return Some((x0, y0, x1, y1));
+        }
+        if c0 & c1 != 0 {
+            return None;
+        }
+        let out = if c0 != 0 { c0 } else { c1 };
+        let (x, y) = if out & TOP != 0 {
+            if (y1 - y0).abs() < f32::EPSILON {
+                return None;
             }
-            fb.line_aa(x0, y0, x1, y1, color);
+            let x = x0 + (x1 - x0) * (ymin - y0) / (y1 - y0);
+            (x, ymin)
+        } else if out & BOTTOM != 0 {
+            if (y1 - y0).abs() < f32::EPSILON {
+                return None;
+            }
+            let x = x0 + (x1 - x0) * (ymax - y0) / (y1 - y0);
+            (x, ymax)
+        } else if out & RIGHT != 0 {
+            if (x1 - x0).abs() < f32::EPSILON {
+                return None;
+            }
+            let y = y0 + (y1 - y0) * (xmax - x0) / (x1 - x0);
+            (xmax, y)
+        } else {
+            if (x1 - x0).abs() < f32::EPSILON {
+                return None;
+            }
+            let y = y0 + (y1 - y0) * (xmin - x0) / (x1 - x0);
+            (xmin, y)
+        };
+        if out == c0 {
+            x0 = x;
+            y0 = y;
+            c0 = code(x0, y0);
+        } else {
+            x1 = x;
+            y1 = y;
+            c1 = code(x1, y1);
         }
     }
 }

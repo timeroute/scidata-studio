@@ -34,7 +34,10 @@ pub fn default_line_axis_sources(
     let Some(dim) = free_dim else {
         return (None, Some(variable.to_string()));
     };
-    if is_vertical_axis_name(dim) && variable != dim {
+    // A coordinate sampled on its own axis would otherwise plot against itself.
+    if variable == dim {
+        (Some("Index".into()), Some(variable.to_string()))
+    } else if is_vertical_axis_name(dim) {
         (Some(variable.to_string()), Some(dim.to_string()))
     } else {
         (Some(dim.to_string()), Some(variable.to_string()))
@@ -49,7 +52,7 @@ pub fn apply_default_line_sources(doc: &mut PlotDocument) {
 
 /// Dimension and variable names that can supply a 1-D axis for this plot.
 pub fn line_axis_candidates(dataset: &Dataset, plot: &PlotDocument) -> Vec<String> {
-    let mut names = Vec::new();
+    let mut names = vec!["Index".to_string()];
     if let Some(meta) = dataset.variable(&plot.variable) {
         for dim in &meta.dimensions {
             if !names.iter().any(|n| n == dim) {
@@ -199,5 +202,12 @@ mod tests {
         let (x, y) = default_line_axis_sources("T2", Some("Time"));
         assert_eq!(x.as_deref(), Some("Time"));
         assert_eq!(y.as_deref(), Some("T2"));
+    }
+
+    #[test]
+    fn coordinate_variable_defaults_to_index_on_x() {
+        let (x, y) = default_line_axis_sources("MSL_alt", Some("MSL_alt"));
+        assert_eq!(x.as_deref(), Some("Index"));
+        assert_eq!(y.as_deref(), Some("MSL_alt"));
     }
 }
