@@ -727,10 +727,8 @@ impl AppSession {
     ) -> Option<(f64, f64)> {
         let open = self.datasets.get(&dataset_id)?;
         let meta = open.dataset.variable(variable)?;
-        let time_dim = selection.dims.iter().find(|(n, _)| {
-            let l = n.to_ascii_lowercase();
-            l.contains("time") || l == "t"
-        });
+        let time_dim = stepping_time_dim(selection.dims.iter().map(|(n, _)| n.as_str()))
+            .and_then(|time_name| selection.dims.iter().find(|(n, _)| n == time_name));
         let Some((time_name, _)) = time_dim else {
             let mut sel = selection.clone();
             apply_display_limit(&mut sel, meta, MAX_DISPLAY_CELLS);
@@ -1211,37 +1209,35 @@ impl AppSession {
         let plot = &mut self.plots[plot_idx];
         let x_dim = plot.x_dim.clone();
         let index = {
-            let time_len = plot
-                .selection
-                .dims
-                .iter()
-                .find(|(name, _)| {
-                    let lower = name.to_ascii_lowercase();
-                    lower.contains("time") || lower == "t"
-                })
-                .and_then(|(name, _)| {
-                    ds.dimensions()
-                        .iter()
-                        .find(|d| d.name == *name)
-                        .map(|d| d.length)
-                })
-                .unwrap_or(1);
+            let time_len =
+                stepping_time_dim(plot.selection.dims.iter().map(|(name, _)| name.as_str()))
+                    .and_then(|time_name| {
+                        ds.dimensions()
+                            .iter()
+                            .find(|d| d.name == time_name)
+                            .map(|d| d.length)
+                    })
+                    .unwrap_or(1);
             index.min(time_len.saturating_sub(1))
         };
         plot.time_index = index;
-        for (name, sel) in plot.selection.dims.iter_mut() {
-            let lower = name.to_ascii_lowercase();
-            let is_time = lower.contains("time") || lower == "t";
-            if is_time {
-                // Never collapse the remembered X axis when it is Time.
-                if x_dim.as_deref() == Some(name.as_str()) {
-                    *sel = DimSel::all();
-                    continue;
-                }
+        if let Some(time_name) =
+            stepping_time_dim(plot.selection.dims.iter().map(|(name, _)| name.as_str()))
+                .map(str::to_string)
+            && let Some((_, sel)) = plot
+                .selection
+                .dims
+                .iter_mut()
+                .find(|(name, _)| *name == time_name)
+        {
+            // Never collapse the remembered X axis when it is Time.
+            if x_dim.as_deref() == Some(time_name.as_str()) {
+                *sel = DimSel::all();
+            } else {
                 let len = ds
                     .dimensions()
                     .iter()
-                    .find(|d| d.name == *name)
+                    .find(|d| d.name == time_name)
                     .map(|d| d.length)
                     .unwrap_or(1);
                 *sel = DimSel::index(index.min(len.saturating_sub(1)));
@@ -1321,6 +1317,33 @@ fn parse_speed_title(title: &str) -> Option<(String, String)> {
         return None;
     }
     Some((u.to_string(), v.to_string()))
+}
+
+fn is_time_like_dim(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("time") || lower == "t"
+}
+
+fn is_concat_time_dim(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower == "concat_time" || lower.starts_with("concat_time_")
+}
+
+/// Axis moved by the plot time stepper.
+///
+/// Concatenated datasets keep both the synthetic `concat_time` axis and any
+/// native `time` axis. Stepping must prefer the synthetic axis; otherwise a
+/// single `t=` control would rewrite every time-like dimension together.
+pub fn stepping_time_dim<'a, I>(names: I) -> Option<&'a str>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let names: Vec<&str> = names.into_iter().collect();
+    names
+        .iter()
+        .copied()
+        .find(|name| is_concat_time_dim(name))
+        .or_else(|| names.into_iter().find(|name| is_time_like_dim(name)))
 }
 
 /// Cap on time steps read by `estimate_global_minmax`.
@@ -1477,6 +1500,20 @@ mod tests {
         assert_eq!(sampled[0], 0);
         assert_eq!(*sampled.last().unwrap(), 8759);
         assert!(sampled.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn stepping_time_dim_prefers_concat_axis() {
+        assert_eq!(
+            stepping_time_dim(["concat_time", "time", "y", "x"]),
+            Some("concat_time")
+        );
+        assert_eq!(
+            stepping_time_dim(["concat_time_2", "Time", "y"]),
+            Some("concat_time_2")
+        );
+        assert_eq!(stepping_time_dim(["Time", "y", "x"]), Some("Time"));
+        assert_eq!(stepping_time_dim(["y", "x"]), None);
     }
 
     fn concat_reader() -> (VirtualConcatReader, Dataset, VariableMetadata) {

@@ -1340,17 +1340,11 @@ impl StudioApp {
         ds_id
             .and_then(|id| self.session.dataset(id))
             .and_then(|ds| {
-                plot.selection
-                    .dims
-                    .iter()
-                    .find(|(n, _)| {
-                        let l = n.to_ascii_lowercase();
-                        l.contains("time") || l == "t"
-                    })
-                    .and_then(|(n, _)| {
+                app_core::stepping_time_dim(plot.selection.dims.iter().map(|(n, _)| n.as_str()))
+                    .and_then(|n| {
                         ds.dimensions()
                             .iter()
-                            .find(|d| d.name == *n)
+                            .find(|d| d.name == n)
                             .map(|d| d.length)
                     })
             })

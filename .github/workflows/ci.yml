@@ -21,12 +21,17 @@ jobs:
   build:
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+          # Keep Apple Silicon: release packages ship aarch64-apple-darwin.
+          # macos-latest currently maps to macos-26. Hosted Mac ARM capacity
+          # is intermittent; retry-unacquired-jobs.yml re-runs jobs that never
+          # received a runner.
           - os: macos-latest
             target: aarch64-apple-darwin
           - os: windows-latest
@@ -40,6 +45,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
+          components: rustfmt, clippy
           targets: ${{ matrix.target }}
 
       - name: Cache cargo
@@ -74,8 +80,11 @@ jobs:
 
       - name: Install macOS system deps
         if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          brew update
+          # brew update on hosted Mac runners can stall for tens of minutes.
           brew install netcdf hdf5 pkg-config
           echo "HDF5_DIR=$(brew --prefix hdf5)" >> "$GITHUB_ENV"
           echo "NETCDF_DIR=$(brew --prefix netcdf)" >> "$GITHUB_ENV"
@@ -122,8 +131,20 @@ jobs:
           "LIB=$prefix\lib;$env:LIB" >> $env:GITHUB_ENV
           "INCLUDE=$prefix\include;$env:INCLUDE" >> $env:GITHUB_ENV
 
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        if: runner.os == 'Linux'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
       - name: Build (release)
         run: cargo build -p scidata-studio --release
 
-      - name: Unit tests (library crates)
-        run: cargo test -p data-core -p data-processing -p plot-core --release
+      - name: Unit tests
+        run: cargo test --workspace --release
+
+      - name: App-core tests without native formats
+        if: runner.os == 'Linux'
+        run: cargo test -p app-core --no-default-features --release
